@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { findSecret } from "../.agents/hooks/lib/secrets.mjs";
 
 function getRepoRoot() {
   const res = spawnSync("git", ["rev-parse", "--show-toplevel"], {
@@ -42,8 +43,6 @@ if (!fs.existsSync(indexFile)) errors.push("Missing docs/wiki/index.md catalog."
 
 const REQUIRED_KEYS = ["type", "status", "verified", "stale_after"];
 const LINK_RE = /\[[^\]]+\]\(([^)]+)\)/g;
-const SECRET_RE =
-  /ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|((?:api[_-]?key|secret|token|password|private[_-]?key)\s*[:=]\s*['"]?[A-Za-z0-9/+_=-]{16,}['"]?)/i;
 
 const todayMs = Date.UTC(
   new Date().getUTCFullYear(),
@@ -134,12 +133,8 @@ for (const md of wikiFiles) {
 }
 
 if (fs.existsSync(inventoryFile)) {
-  const invText = fs.readFileSync(inventoryFile, "utf8");
-  if (SECRET_RE.test(invText)) {
-    errors.push(
-      "docs/wiki/deployment/inventory.md: potential raw secret value detected! Store secret NAMES/vaults ONLY."
-    );
-  }
+  const label = findSecret(fs.readFileSync(inventoryFile, "utf8"), inventoryFile);
+  if (label) errors.push(`docs/wiki/deployment/inventory.md: looks like it contains a ${label}. Store names only.`);
 }
 
 console.log(`Wiki Lint: scanned ${wikiFiles.length} page(s), ${errors.length} error(s), ${warnings.length} warning(s).`);

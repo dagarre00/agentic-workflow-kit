@@ -1,12 +1,7 @@
 ---
 name: wiki-maintainer
-description: >-
-  Maintain the ICM-structured LLM Wiki in docs/ using Karpathy's ingest/query/lint
-  pattern and Google OKF v0.2 freshness metadata. Use when ingesting raw sources
-  (interviews, specs, UI decisions), syncing docs on a PR, auditing doc health,
-  or updating deployment/inventory.md. Do not use for writing application code.
+description: Update, query or check the docs in docs/wiki. Use when facts, services or decisions change.
 license: MIT
-compatibility: Antigravity (agy), Claude Code, OpenAI Codex
 ---
 
 # Wiki Maintainer (ICM + LLM Wiki + OKF v0.2)
@@ -47,7 +42,7 @@ Check whether the code diff impacts any of the following and update in the same 
 - Accepted user story or FR → `docs/wiki/user-stories/`, `functional-requirements.md`
 - UI token or component change → `docs/wiki/design-system.md`
 - Test/lint command change → `docs/wiki/testing-strategy.md`
-- New `shortcut:` markers → run `./scripts/harvest-debt.sh` to refresh `docs/wiki/debt-ledger.md`
+- New `shortcut:` markers → run `node scripts/harvest-debt.mjs` to refresh `docs/wiki/debt-ledger.md`
 - Update `docs/wiki/index.md` and append `## [YYYY-MM-DD] sync | <PR/branch summary>` to `docs/wiki/log.md`.
 
 ### 3. Query (Index-First Synthesis)
@@ -56,13 +51,12 @@ Check whether the code diff impacts any of the following and update in the same 
 3. If the answer produces a valuable synthesis/comparison, file it back as a wiki page and register it in `index.md` + `log.md`.
 
 ### 4. Lint (Periodic / Pre-Release Health Audit)
-1. Spawn an isolated subagent so audit noise stays out of the main thread.
-2. Run deterministic script: `./scripts/wiki-lint.sh` (checks OKF frontmatter, broken relative links, unlisted pages missing from `index.md`, expired `stale_after` dates, and secret patterns in `inventory.md`).
-3. Perform semantic check for contradictions between code/ADRs/specs and orphan concepts.
-4. Append `## [YYYY-MM-DD] lint | <findings summary>` to `docs/wiki/log.md` and report fixes or open questions.
+1. Run the script: `node scripts/wiki-lint.mjs` (checks OKF frontmatter, broken relative links, unlisted pages missing from `index.md`, expired `stale_after` dates, and secret patterns in `inventory.md`).
+2. Perform semantic check for contradictions between code/ADRs/specs and orphan concepts.
+3. Append `## [YYYY-MM-DD] lint | <findings summary>` to `docs/wiki/log.md` and report fixes or open questions.
 
 ## Completion Audit
-- [ ] `./scripts/wiki-lint.sh` exits `0`.
+- [ ] `node scripts/wiki-lint.mjs` exits `0`.
 - [ ] Every modified/added page has valid OKF v0.2 frontmatter and appears in `docs/wiki/index.md`.
 - [ ] `docs/wiki/log.md` has a chronological entry for the operation.
 - [ ] `docs/wiki/deployment/inventory.md` contains zero secret values.

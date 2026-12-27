@@ -8,7 +8,7 @@ stale_after: 30d
 
 # Project Wiki Index (Progressive Disclosure Catalog)
 
-> Read this catalog first. Open only the 1–3 pages required for the active stage. Keep one concise line per page.
+> Open only the 1–3 pages you need. Keep one concise line per page.
 
 ## Execution & Governance
 - [todo.md](./todo.md) — Prioritized backlog, active worktree branches/PRs, milestones, and blockers.
@@ -28,6 +28,7 @@ stale_after: 30d
 - [architecture/data-model.md](./architecture/data-model.md) — Persistent entities, schema invariants, and migration rules.
 - [architecture/api-contracts.md](./architecture/api-contracts.md) — External/internal API schemas, error contracts, and trust boundaries.
 - [decisions/ADR-0001-agentic-workflow.md](./decisions/ADR-0001-agentic-workflow.md) — Baseline ADR adopting ICM + LLM Wiki, Ponytail Full, and multi-harness SSoT.
+- [decisions/ADR-0002-kit-audit-decisions.md](./decisions/ADR-0002-kit-audit-decisions.md) — What changed after the audit: honest guard, no RTK, smaller always-on text, fewer subagents and review rounds.
 
 ## Deployment & Verification
 - [deployment/inventory.md](./deployment/inventory.md) — Active cloud services, environments, and required secret **names/vaults/owners ONLY (zero values)**.

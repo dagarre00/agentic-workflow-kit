@@ -6,8 +6,12 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: read
+
 jobs:
   workflow-guardrails:
+    # scripts/protect-main.mjs requires these job names. Change both together.
     name: workflow-guardrails (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -15,38 +19,36 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Bootstrap & Verify (Unix)
+      - name: Set up and check (Unix)
         if: runner.os != 'Windows'
-        run: |
-          chmod +x scripts/*.sh scripts/*.mjs .agents/hooks/*.mjs .githooks/*
-          ./scripts/init-workflow.sh
+        run: ./scripts/init-workflow.sh
 
-      - name: Bootstrap & Verify (Windows PowerShell + NTFS Junction)
+      - name: Set up and check (Windows PowerShell)
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: powershell
         run: .\scripts\init-workflow.ps1
 
-      - name: Scan Diff for Secret Leaks
-        if: runner.os != 'Windows'
+      - name: Test the kit
+        shell: bash
+        run: node --test .agents/tests/*.test.mjs
+
+      - name: Scan the change for secrets
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            DIFF="$(git diff origin/${{ github.base_ref }}...HEAD -U0 -- . ':!*.lock' ':!package-lock.json' | grep '^+' | grep -v '^+++' || true)"
+          if [ -n "$BASE_REF" ]; then
+            node scripts/scan-secrets.mjs "origin/$BASE_REF...HEAD"
+          elif git rev-parse --verify --quiet HEAD~1 >/dev/null; then
+            node scripts/scan-secrets.mjs HEAD~1 HEAD
           else
-            DIFF="$(git show --format= -U0 HEAD -- . ':!*.lock' ':!package-lock.json' | grep '^+' | grep -v '^+++' || true)"
+            node scripts/scan-secrets.mjs "$(git hash-object -t tree /dev/null)" HEAD
           fi
-          REGEX='(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)'
-          if printf '%s\n' "$DIFF" | grep -Eq "$REGEX"; then
-            echo "::error::Potential secret token detected in commit diff!"
-            exit 1
-          fi
-          echo "[PASS] No high-confidence secret patterns found in diff."

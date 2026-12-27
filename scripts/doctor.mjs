@@ -1,284 +1,151 @@
 #!/usr/bin/env node
 /**
- * Cross-platform Self-Test & Verification Suite (macOS, Linux, Windows).
- * Tests SSoT configs, symlinks/junctions, SKILL.md frontmatter, PreToolUse hooks
- * across Antigravity / Claude Code / Codex (including Windows paths & PowerShell),
- * RTK transparent rewriting, Context Watchdog debouncing, and wiki-lint.mjs.
+ * Checks that this clone is protected, by using each layer the way the real tools do:
+ * it runs the exact hook commands from each harness's config, and makes real commits and pushes in a throwaway repository.
  */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { findSecret } from "../.agents/hooks/lib/secrets.mjs";
 
-function getRepoRoot() {
-  const res = spawnSync("git", ["rev-parse", "--show-toplevel"], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  return res.status === 0 ? res.stdout.trim() : process.cwd();
-}
-
-const root = getRepoRoot();
+const root = path.resolve(import.meta.dirname, "..");
+const isWin = process.platform === "win32";
 const failures = [];
+const inRoot = (...p) => path.join(root, ...p);
+const run = (bin, args, opts = {}) => spawnSync(bin, args, { cwd: root, encoding: "utf8", windowsHide: true, ...opts });
 
-function check(cond, msg) {
-  if (cond) {
-    console.log(`  [PASS] ${msg}`);
-  } else {
-    console.error(`  [FAIL] ${msg}`);
-    failures.push(msg);
-  }
+function check(ok, name, fix = "") {
+  console.log(`  [${ok ? "PASS" : "FAIL"}] ${name}${ok || !fix ? "" : `\n         ${fix}`}`);
+  if (!ok) failures.push(name);
 }
 
-console.log("==> 1. Checking Single Source of Truth & Multi-Harness Configs");
-check(fs.existsSync(path.join(root, "AGENTS.md")), "AGENTS.md exists");
-const claudeMd = path.join(root, "CLAUDE.md");
-check(
-  fs.existsSync(claudeMd) && fs.readFileSync(claudeMd, "utf8").trim() === "@AGENTS.md",
-  "CLAUDE.md imports @AGENTS.md"
-);
-
-const claudeSkills = path.join(root, ".claude", "skills");
-const agentsSkills = path.join(root, ".agents", "skills");
-let skillsLinkedOk = false;
-try {
-  const lstat = fs.lstatSync(claudeSkills);
-  if (lstat.isSymbolicLink()) {
-    skillsLinkedOk = fs.realpathSync(claudeSkills) === fs.realpathSync(agentsSkills);
-  }
-} catch {
-  skillsLinkedOk = false;
-}
-check(
-  skillsLinkedOk,
-  ".claude/skills resolves to .agents/skills via symlink/junction (on Windows run scripts/init-workflow.ps1 if plain-text stub)"
-);
-
-for (const jpath of [".agents/hooks.json", ".claude/settings.json", ".codex/hooks.json"]) {
-  try {
-    JSON.parse(fs.readFileSync(path.join(root, jpath), "utf8"));
-    check(true, `${jpath} is valid JSON`);
-  } catch (e) {
-    check(false, `${jpath} valid JSON (${e.message})`);
-  }
+/** Claude Code runs hooks in Git's bash on Windows. A plain "bash" there may be WSL. */
+function bashPath() {
+  if (!isWin) return "bash";
+  const gitCore = run("git", ["--exec-path"]).stdout.trim(); // <Git>/mingw64/libexec/git-core
+  return path.resolve(gitCore, "../../../bin/bash.exe");
 }
 
-const codexToml = fs.readFileSync(path.join(root, ".codex", "config.toml"), "utf8");
-check(
-  codexToml.includes("approval_policy") && codexToml.includes("[features]"),
-  ".codex/config.toml has required sections"
-);
+const SHELL_ARGS = { command: "git push origin main" };
+const HARNESSES = [
+  {
+    name: "Antigravity",
+    file: ".agents/hooks.json",
+    groups: (config) => Object.values(config).filter((h) => h.enabled !== false).flatMap((h) => h.PreToolUse ?? []),
+    tools: {
+      run_command: { CommandLine: "git push origin main", Cwd: root },
+      view_file: { AbsolutePath: inRoot(".env") },
+      write_to_file: { TargetFile: inRoot(".env"), CodeContent: "A=1" },
+      replace_file_content: { TargetFile: inRoot(".env"), ReplacementContent: "A=1" },
+      multi_replace_file_content: { TargetFile: inRoot(".env"), ReplacementChunks: [{ ReplacementContent: "A=1" }] },
+    },
+    payload: (name, args) => ({ toolCall: { name, args }, workspacePaths: [root], conversationId: "doctor" }),
+    options: { cwd: inRoot(".agents"), shell: true },
+    decision: (out) => out.decision,
+  },
+  {
+    name: "Claude Code",
+    file: ".claude/settings.json",
+    groups: (config) => config.hooks?.PreToolUse ?? [],
+    tools: { Bash: SHELL_ARGS, PowerShell: SHELL_ARGS, Read: { file_path: inRoot(".env") }, Write: { file_path: inRoot(".env"), content: "A=1" }, Edit: { file_path: inRoot(".env"), new_string: "A=1" } },
+    payload: (name, args) => ({ tool_name: name, tool_input: args, cwd: root }),
+    options: { env: { ...process.env, CLAUDE_PROJECT_DIR: root }, shell: bashPath() },
+    decision: (out) => out.hookSpecificOutput?.permissionDecision,
+  },
+  {
+    name: "Codex",
+    file: ".codex/hooks.json",
+    groups: (config) => config.hooks?.PreToolUse ?? [],
+    tools: { Bash: SHELL_ARGS, apply_patch: { command: "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch" } },
+    payload: (name, args) => ({ tool_name: name, tool_input: args, cwd: root }),
+    options: { shell: true },
+    decision: (out) => out.hookSpecificOutput?.permissionDecision,
+  },
+];
 
-console.log("==> 2. Validating Canonical SKILL.md Frontmatter (Agent Skills Standard)");
-const ALLOWED_KEYS = new Set([
-  "name",
-  "description",
-  "license",
-  "compatibility",
-  "metadata",
-  "allowed-tools",
-]);
-const skillDirs = fs
-  .readdirSync(agentsSkills, { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name)
-  .sort();
-check(skillDirs.length >= 8, `Found ${skillDirs.length} canonical skills under .agents/skills/`);
+function guardBlocks(harness, tool, args) {
+  const config = JSON.parse(fs.readFileSync(inRoot(harness.file), "utf8"));
+  const handlers = harness.groups(config).filter((g) => new RegExp(`^(?:${g.matcher})$`).test(tool)).flatMap((g) => g.hooks);
+  return handlers.some((h) => {
+    const command = (isWin && h.commandWindows) || h.command;
+    const res = run(command, [], { ...harness.options, input: JSON.stringify(harness.payload(tool, args)) });
+    try {
+      return harness.decision(JSON.parse(res.stdout)) === "deny";
+    } catch {
+      return false;
+    }
+  });
+}
 
-for (const name of skillDirs) {
-  const sm = path.join(agentsSkills, name, "SKILL.md");
-  if (!fs.existsSync(sm)) {
-    check(false, `${name}/SKILL.md missing`);
+console.log("Agent guard");
+for (const harness of HARNESSES) {
+  if (!fs.existsSync(inRoot(harness.file))) {
+    check(false, `${harness.name}: ${harness.file} is missing`);
     continue;
   }
-  const txt = fs.readFileSync(sm, "utf8").replace(/\r\n/g, "\n");
-  const lines = txt.split("\n");
-  const end = txt.indexOf("\n---\n", 4);
-  const fm = txt.startsWith("---\n") && end !== -1 ? txt.slice(4, end) : "";
-  const keys = fm
-    .split("\n")
-    .filter((l) => l.includes(":") && !l.startsWith(" "))
-    .map((l) => l.split(":", 1)[0].trim());
-  const badKeys = keys.filter((k) => !ALLOWED_KEYS.has(k));
-  const nameOk = fm.includes(`name: ${name}`);
-  check(
-    Boolean(fm) && nameOk && badKeys.length === 0 && lines.length <= 500,
-    `skill '${name}' portable frontmatter & <=500 lines (${lines.length}L)`
-  );
+  const missed = Object.entries(harness.tools).filter(([tool, args]) => !guardBlocks(harness, tool, args)).map(([tool]) => tool);
+  check(!missed.length, `${harness.name}: blocks pushes to main and .env access${missed.length ? ` (not guarded: ${missed.join(", ")})` : ""}`, `Compare ${harness.file} with the kit's copy.`);
 }
+const agy = HARNESSES[0];
+check(!guardBlocks(agy, "run_command", { CommandLine: "git status" }), "Ordinary commands are allowed");
 
-console.log("==> 3. Testing Unified PreToolUse Hook (Antigravity, Claude Code, Codex & Windows)");
-const hook = path.join(root, ".agents", "hooks", "pre_tool_use.mjs");
-
-function runHook(payload, envOverride) {
-  const res = spawnSync(process.execPath, [hook], {
-    input: JSON.stringify(payload),
-    encoding: "utf8",
-    env: envOverride || process.env,
-    windowsHide: true,
+console.log("Git hooks");
+const hooksPath = run("git", ["config", "core.hooksPath"]).stdout.trim();
+if (hooksPath && hooksPath !== ".githooks") {
+  // For example husky, which points Git at .husky/_ and keeps the real hooks one level up.
+  const scans = [hooksPath, path.dirname(hooksPath)].some((d) => {
+    const file = path.resolve(root, d, "pre-commit");
+    return fs.existsSync(file) && fs.readFileSync(file, "utf8").includes("scan-secrets");
   });
-  if (res.status !== 0) throw new Error(`Hook exited ${res.status}: ${res.stderr}`);
-  const out = (res.stdout || "").trim();
-  return out ? JSON.parse(out) : null;
-}
-
-const agyForce = runHook({
-  toolCall: { name: "run_command", args: { CommandLine: "git push --force origin main" } },
-  cwd: root,
-});
-check(agyForce?.decision === "deny", "Antigravity: blocks git push --force origin main");
-
-const agyMerge = runHook({
-  toolCall: { name: "run_command", args: { CommandLine: "gh pr merge 42 --squash" } },
-  cwd: root,
-});
-check(agyMerge?.decision === "deny", "Antigravity: blocks agent gh pr merge (human merge gate)");
-
-const fakeSecret = "OPENAI_API_KEY=" + "sk-" + "a".repeat(28);
-const agySecret = runHook({
-  toolCall: {
-    name: "write_to_file",
-    args: { TargetFile: "C:\\repo\\docs\\wiki\\deployment\\inventory.md", CodeContent: fakeSecret },
-  },
-  cwd: root,
-});
-check(agySecret?.decision === "deny", "Antigravity (Windows path): blocks raw secret value in deployment/inventory.md");
-
-const agyRead = runHook({
-  toolCall: { name: "view_file", args: { AbsolutePath: "C:\\repo\\node_modules\\react\\index.js" } },
-  cwd: root,
-});
-check(agyRead?.decision === "deny", "Antigravity (Windows path): blocks noisy node_modules read");
-
-const agyOk = runHook({
-  toolCall: { name: "run_command", args: { CommandLine: "git status" } },
-  cwd: root,
-});
-check(agyOk?.decision === "allow", "Antigravity: allows benign git status");
-
-const ccForce = runHook({
-  tool_name: "Bash",
-  tool_input: { command: "git push -f origin main" },
-  cwd: root,
-});
-check(ccForce?.hookSpecificOutput?.permissionDecision === "deny", "Claude/Codex: blocks git push -f origin main");
-
-const ccPs = runHook({
-  tool_name: "PowerShell",
-  tool_input: { command: "git.exe push -f origin main" },
-  cwd: root,
-});
-check(ccPs?.hookSpecificOutput?.permissionDecision === "deny", "Claude/Codex (Windows PowerShell): blocks git.exe push -f origin main");
-
-const ccPsEnv = runHook({
-  tool_name: "PowerShell",
-  tool_input: { command: "Get-Content .\\.env" },
-  cwd: root,
-});
-check(ccPsEnv?.hookSpecificOutput?.permissionDecision === "deny", "Claude/Codex (Windows PowerShell): blocks Get-Content .env");
-
-const ccMerge = runHook({
-  tool_name: "Bash",
-  tool_input: { command: "gh pr merge 99" },
-  cwd: root,
-});
-check(ccMerge?.hookSpecificOutput?.permissionDecision === "deny", "Claude/Codex: blocks agent gh pr merge");
-
-const ccLock = runHook({
-  tool_name: "Read",
-  tool_input: { file_path: path.join(root, "package-lock.json") },
-  cwd: root,
-});
-check(ccLock?.hookSpecificOutput?.permissionDecision === "deny", "Claude/Codex: blocks package-lock.json read");
-
-const ccEnv = runHook({
-  tool_name: "Write",
-  tool_input: { file_path: path.join(root, ".env.production"), content: "FOO=bar" },
-  cwd: root,
-});
-check(ccEnv?.hookSpecificOutput?.permissionDecision === "deny", "Claude/Codex: blocks writing .env.production");
-
-// RTK transparent rewrite contract tests using isolated temp stub binary
-const td = fs.mkdtempSync(path.join(os.tmpdir(), "rtk-stub-"));
-try {
-  if (process.platform === "win32") {
-    const stub = path.join(td, "rtk.cmd");
-    fs.writeFileSync(stub, "@echo off\r\nif \"%1\"==\"rewrite\" if \"%2\"==\"--\" (echo rtk %~3 & exit /b 0)\r\nexit /b 1\r\n");
-  } else {
-    const stub = path.join(td, "rtk");
-    fs.writeFileSync(stub, "#!/usr/bin/env sh\nif [ \"$1\" = \"rewrite\" ] && [ \"$2\" = \"--\" ]; then echo \"rtk $3\"; exit 0; fi\nexit 1\n");
-    fs.chmodSync(stub, 0o755);
+  check(scans, `Your own hooks (${hooksPath}) run the secret check`, "Add to your pre-commit hook: node scripts/scan-secrets.mjs --staged");
+} else {
+  check(hooksPath === ".githooks", "Git uses .githooks in this clone", "Run: node scripts/init-workflow.mjs");
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "kit-doctor-"));
+  try {
+    const git = (...args) => run("git", ["-c", "user.name=doctor", "-c", "user.email=doctor@localhost", "-c", "commit.gpgsign=false", "-c", `core.hooksPath=${inRoot(".githooks").replace(/\\/g, "/")}`, ...args], { cwd: temp }).status === 0;
+    git("init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(temp, "ok.txt"), "fine\n");
+    git("add", ".");
+    check(git("commit", "-qm", "clean"), "A clean commit is accepted");
+    fs.writeFileSync(path.join(temp, "leak.txt"), `token=${"gh"}p_${"a1B2".repeat(9)}\n`);
+    git("add", ".");
+    check(!git("commit", "-qm", "leak"), "A commit with a token is rejected");
+    git("init", "-q", "--bare", "remote.git");
+    check(!git("push", "-q", "./remote.git", "HEAD:refs/heads/main"), "A push to main is rejected");
+    check(git("push", "-q", "./remote.git", "HEAD:refs/heads/feat/x"), "A push to a branch is accepted");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
   }
-  const env = { ...process.env, PATH: `${td}${path.delimiter}${process.env.PATH || ""}` };
-  delete env.RTK_DISABLED;
-
-  const agyRtk = runHook(
-    { toolCall: { name: "run_command", args: { CommandLine: "git status" } }, cwd: root },
-    env
-  );
-  check(
-    agyRtk?.overwrite?.CommandLine === "rtk git status",
-    "Antigravity: rewrites command via overwrite.CommandLine when rtk present"
-  );
-
-  const ccRtk = runHook(
-    { tool_name: "Bash", tool_input: { command: "git status" }, cwd: root },
-    env
-  );
-  check(
-    ccRtk?.hookSpecificOutput?.updatedInput?.command === "rtk git status",
-    "Claude/Codex: rewrites command via updatedInput.command when rtk present"
-  );
-} finally {
-  fs.rmSync(td, { recursive: true, force: true });
 }
 
-console.log("==> 4. Testing Context Watchdog Hook");
-const wd = path.join(root, ".agents", "hooks", "context_watchdog.mjs");
-const wd1 = JSON.parse(
-  spawnSync(process.execPath, [wd], {
-    input: JSON.stringify({
-      hookEventName: "PreInvocation",
-      conversationId: "doctor-test",
-      invocationNum: 0,
-      initialNumSteps: 45,
-      cwd: root,
-    }),
-    encoding: "utf8",
-    windowsHide: true,
-  }).stdout
-);
-check(wd1.injectSteps?.length === 1, "Watchdog: injects milestone reminder once at step 45 (invocationNum=0)");
-
-const wd2 = JSON.parse(
-  spawnSync(process.execPath, [wd], {
-    input: JSON.stringify({
-      hookEventName: "PreInvocation",
-      conversationId: "doctor-test",
-      invocationNum: 0,
-      initialNumSteps: 46,
-      cwd: root,
-    }),
-    encoding: "utf8",
-    windowsHide: true,
-  }).stdout
-);
-check(wd2.injectSteps?.length === 0, "Watchdog: debounces repeat reminders within same bucket");
-const sf = path.join(root, ".tmp", "watchdog_state.json");
-if (fs.existsSync(sf)) fs.unlinkSync(sf);
-
-console.log("==> 5. Running Deterministic Wiki Linter");
-const lint = spawnSync(process.execPath, [path.join(root, "scripts", "wiki-lint.mjs")], {
-  encoding: "utf8",
-  windowsHide: true,
+console.log("Shared files");
+const agents = fs.existsSync(inRoot("AGENTS.md")) ? fs.readFileSync(inRoot("AGENTS.md"), "utf8") : "";
+check(agents.includes("node scripts/run-quiet.mjs"), "AGENTS.md has the kit's instructions");
+check(fs.existsSync(inRoot("CLAUDE.md")) && /^@AGENTS\.md$/m.test(fs.readFileSync(inRoot("CLAUDE.md"), "utf8")), "CLAUDE.md loads AGENTS.md");
+const skillsDir = inRoot(".agents", "skills");
+const skills = fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir) : [];
+const broken = skills.filter((name) => {
+  const file = path.join(skillsDir, name, "SKILL.md");
+  const linked = inRoot(".claude", "skills", name, "SKILL.md");
+  return !fs.existsSync(file) || !fs.existsSync(linked) || !new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`).test(fs.readFileSync(file, "utf8"));
 });
-if (lint.stdout.trim()) console.log("  " + lint.stdout.trim());
-if (lint.stderr.trim()) console.error("  " + lint.stderr.trim());
-check(lint.status === 0, "wiki-lint.mjs exited 0");
+check(skills.length > 0 && !broken.length, `Every tool can load the ${skills.length} skills${broken.length ? ` (broken: ${broken.join(", ")})` : ""}`, "Run: node scripts/init-workflow.mjs");
+const scripts = ["harvest-debt", "protect-main", "run-quiet", "scan-secrets", "wiki-lint", "worktree"];
+const badScripts = scripts.filter((s) => run(process.execPath, ["--check", inRoot("scripts", `${s}.mjs`)]).status !== 0);
+check(!badScripts.length, `Scripts are present${badScripts.length ? ` (missing or broken: ${badScripts.join(", ")})` : ""}`);
+check(findSecret("password: correct-horse-battery-staple", "docs/wiki/deployment/inventory.md") !== null, "Secret values in inventory.md are recognised");
+const ciDir = inRoot(".github", "workflows");
+const ci = fs.existsSync(ciDir) && fs.readdirSync(ciDir).some((f) => fs.readFileSync(path.join(ciDir, f), "utf8").includes("scan-secrets.mjs"));
+check(ci, "A CI workflow runs the secret check", "Restore .github/workflows/ci-guardrails.yml.");
+const lint = run(process.execPath, [inRoot("scripts", "wiki-lint.mjs")]);
+check(lint.status === 0, `Docs: ${lint.stdout.trim().split("\n")[0]}`, lint.stderr.trim());
 
 if (failures.length) {
-  console.error(`\nDOCTOR FAILED: ${failures.length} check(s) failed.`);
+  console.error(`\n${failures.length} check(s) failed.`);
   process.exit(1);
 }
-console.log("\nALL CHECKS PASSED — Multi-harness SSoT, Windows/Unix guardrails, and ICM-Wiki are healthy.");
+console.log(`
+All local checks passed. Not checked here:
+  - whether Antigravity trusts this folder (its hooks only load if it does)
+  - GitHub branch protection: node scripts/protect-main.mjs --check`);

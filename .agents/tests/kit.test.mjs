@@ -1,0 +1,408 @@
+// Tests for the kit itself. Run: node --test .agents/tests/kit.test.mjs
+// Commands in the guard tests are text sent to the guard. None of them runs.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { after, describe, test } from "node:test";
+
+const kit = path.resolve(import.meta.dirname, "../..");
+const isWin = process.platform === "win32";
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "kit-test-")));
+after(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));
+
+const ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@localhost", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@localhost",
+  GIT_CONFIG_GLOBAL: path.join(temp, "no-config"), GIT_CONFIG_NOSYSTEM: "1", ALLOW_MAIN_PUSH: "",
+};
+const run = (bin, args, cwd = kit, opts = {}) => spawnSync(bin, args, { cwd, encoding: "utf8", env: ENV, windowsHide: true, maxBuffer: 1e8, ...opts });
+const node = (script, args, cwd, opts) => run(process.execPath, [path.join(kit, script), ...args], cwd, opts);
+function git(cwd, ...args) {
+  const res = run("git", args, cwd);
+  assert.equal(res.status, 0, `git ${args.join(" ")}: ${res.stderr}`);
+  return res.stdout.trim();
+}
+const write = (dir, file, text) => {
+  fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+  fs.writeFileSync(path.join(dir, file), text);
+};
+let count = 0;
+function repo(branch = "main") {
+  const dir = path.join(temp, `repo-${count++}`);
+  fs.mkdirSync(dir);
+  git(dir, "init", "-q", "-b", "main");
+  write(dir, "README.md", "hello\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "first");
+  if (branch !== "main") git(dir, "checkout", "-qb", branch);
+  return dir;
+}
+
+// Made at run time so the secret check doesn't flag this file.
+const TOKEN = `gh${"p"}_${"a1B2".repeat(9)}`;
+
+describe("agent guard", () => {
+  const onMain = repo();
+  const onBranch = repo("feat/x");
+  git(onMain, "worktree", "add", "-qb", "feat/w", path.join(onMain, ".worktrees", "feat-w"));
+
+  const ask = (payload) => {
+    const out = node(".agents/hooks/pre_tool_use.mjs", [], path.join(kit, ".agents"), { input: JSON.stringify(payload) }).stdout;
+    const answer = out.trim() ? JSON.parse(out) : {};
+    return answer.decision ?? answer.hookSpecificOutput?.permissionDecision ?? "none";
+  };
+  const HARNESSES = {
+    antigravity: { shell: (c, cwd) => ({ toolCall: { name: "run_command", args: { CommandLine: c, Cwd: cwd } }, workspacePaths: [temp] }), ok: "allow" },
+    "claude and codex": { shell: (c, cwd) => ({ tool_name: "Bash", tool_input: { command: c }, cwd }), ok: "none" },
+  };
+
+  const BLOCKED = [
+    "git push origin main", "git push origin HEAD:refs/heads/main", "git push origin feat/x:main", "git push origin :main", "git push --all origin",
+    "git push -f origin feat/x", "git push origin +feat/x", "git -c a=b push origin main", "(git push origin main)", "true | git push origin main",
+    'bash -c "git push origin main"', "if true; then git push origin main; fi", "C:\\Git\\git.exe push origin main",
+    "git checkout main && git commit -m x", "git commit --no-verify -m x",
+    "gh pr merge 4", "gh -R o/r pr merge 4 --squash", "gh api -X PUT repos/o/r/pulls/4/merge",
+    "git branch -D old", "git branch --delete --force old", "git worktree remove --force x", "rm -rf ./.git", "Remove-Item -Recurse .git",
+    "cat ./.env", 'cat ".env.local"', "Get-Content .\\.env", "git add config/.env", "cat > .env <<'E'\nA=1\nE", `echo ${TOKEN}`,
+  ];
+  const ALLOWED_ON_BRANCH = [
+    "git status", "git commit -m 'never run git push origin main'", "git push -u origin HEAD", "git push --force-with-lease", "git push origin feat/main",
+    "cat > notes.md <<'E'\ngit push origin main\nE", "rg '\\.env' src", "cat .env.example", "rm -rf node_modules", "gh pr create --fill",
+  ];
+  const BLOCKED_ON_MAIN = ["git commit -m x", "git push", "git merge feat/x", "git reset --hard HEAD~1"];
+  const ALLOWED_ON_MAIN = [
+    "git merge --ff-only origin/main", "git merge-base a b", "git log --grep merge", "git switch -c feat/new && git commit -m x",
+    'cd .worktrees/feat-w && git commit -m "feat: x"', "git -C .worktrees/feat-w commit -m x", "cd .worktrees/feat-w && git push -u origin HEAD",
+  ];
+
+  for (const [name, h] of Object.entries(HARNESSES)) {
+    test(`${name}: commands`, () => {
+      for (const c of BLOCKED) assert.equal(ask(h.shell(c, onBranch)), "deny", c);
+      for (const c of ALLOWED_ON_BRANCH) assert.equal(ask(h.shell(c, onBranch)), h.ok, c);
+      for (const c of BLOCKED_ON_MAIN) assert.equal(ask(h.shell(c, onMain)), "deny", c);
+      for (const c of ALLOWED_ON_MAIN) assert.equal(ask(h.shell(c, onMain)), h.ok, c);
+    });
+  }
+
+  test("a new repository's first commit may go on main", () => {
+    const dir = path.join(temp, "empty");
+    fs.mkdirSync(dir);
+    git(dir, "init", "-q", "-b", "main");
+    assert.equal(ask(HARNESSES.antigravity.shell("git commit -m first", dir)), "allow");
+  });
+
+  test("file tools", () => {
+    const agy = (name, args) => ask({ toolCall: { name, args }, workspacePaths: [onBranch] });
+    const other = (tool_name, tool_input) => ask({ tool_name, tool_input, cwd: onBranch });
+    assert.equal(agy("write_to_file", { TargetFile: "C:\\p\\.env", CodeContent: "A=1" }), "deny");
+    assert.equal(agy("write_to_file", { TargetFile: "/p/.env.example", CodeContent: "A=" }), "allow");
+    assert.equal(agy("multi_replace_file_content", { TargetFile: "/p/a.js", ReplacementChunks: [{ ReplacementContent: TOKEN }] }), "deny");
+    assert.equal(agy("replace_file_content", { TargetFile: "/p/a.js", TargetContent: TOKEN, ReplacementContent: "" }), "allow", "removing a secret");
+    assert.equal(agy("view_file", { AbsolutePath: "/p/.env" }), "deny");
+    assert.equal(agy("view_file", { AbsolutePath: "C:\\p\\node_modules\\a\\index.js" }), "deny");
+    assert.equal(agy("view_file", { AbsolutePath: "/p/package-lock.json", StartLine: 1, EndLine: 40 }), "allow", "a line range");
+    assert.equal(agy("view_file", { AbsolutePath: path.join(onBranch, "src/build/compiler.ts") }), "allow", "source under build/");
+    assert.equal(other("MultiEdit", { file_path: "a.js", edits: [{ old_string: "a", new_string: TOKEN }] }), "deny");
+    assert.equal(other("apply_patch", { command: "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch" }), "deny");
+    assert.equal(other("apply_patch", { command: `*** Begin Patch\n*** Update File: a.js\n-${TOKEN}\n+x\n*** End Patch` }), "none", "removing a secret");
+  });
+
+  test("an unreadable payload is reported, not hidden", () => {
+    const res = node(".agents/hooks/pre_tool_use.mjs", [], kit, { input: "not json" });
+    assert.equal(res.status, 0);
+    assert.match(res.stderr, /guard skipped/);
+  });
+});
+
+test("context reminder: once per milestone, in each tool's format", () => {
+  const dir = path.join(temp, "watchdog");
+  fs.cpSync(path.join(kit, ".agents", "hooks"), path.join(dir, ".agents", "hooks"), { recursive: true });
+  const send = (payload) => run(process.execPath, [path.join(dir, ".agents/hooks/context_watchdog.mjs")], dir, { input: JSON.stringify(payload) }).stdout;
+  const agy = (steps, invocationNum = 0) => JSON.parse(send({ conversationId: "a", workspacePaths: [dir], invocationNum, initialNumSteps: steps })).injectSteps.length;
+  assert.deepEqual([agy(10), agy(45, 3), agy(45), agy(50), agy(81)], [0, 0, 1, 0, 1]);
+  const turns = Array.from({ length: 13 }, () => send({ session_id: "c", hook_event_name: "UserPromptSubmit" }));
+  assert.deepEqual(turns.map(Boolean).indexOf(true), 11);
+  assert.equal(turns.filter(Boolean).length, 1);
+  assert.equal(JSON.parse(turns[11]).hookSpecificOutput.hookEventName, "UserPromptSubmit");
+});
+
+describe("secret check", () => {
+  const scan = (dir, ...args) => node("scripts/scan-secrets.mjs", args.length ? args : ["--staged"], dir);
+
+  test("finds a token in a large change, with its file and line", () => {
+    const dir = repo();
+    write(dir, "big.txt", `${TOKEN}\n${"x".repeat(80)}\n`.concat(`${"y".repeat(80)}\n`.repeat(40000)));
+    git(dir, "add", ".");
+    const res = scan(dir);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /big\.txt:1: .*GitHub token/);
+    assert.ok(!res.stderr.includes(TOKEN), "the secret itself isn't printed");
+  });
+  test("finds a renamed .env file, and allows .env.example", () => {
+    const dir = repo();
+    write(dir, ".env.example", "KEY=\nOTHER=\nTHIRD=\n");
+    git(dir, "add", ".");
+    assert.equal(scan(dir).status, 0);
+    git(dir, "commit", "-qm", "example");
+    git(dir, "mv", ".env.example", ".env");
+    assert.equal(scan(dir).status, 1);
+  });
+  test("allows removing a token", () => {
+    const dir = repo();
+    write(dir, "a.txt", TOKEN);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "leak");
+    write(dir, "a.txt", "clean");
+    git(dir, "add", ".");
+    assert.equal(scan(dir).status, 0);
+    assert.equal(scan(dir, "HEAD~1", "HEAD").status, 1, "but the range that added it fails");
+  });
+  test("fails when it can't read the change", () => assert.equal(scan(repo(), "no-such-ref...HEAD").status, 2));
+});
+
+describe("run-quiet", () => {
+  const quiet = (code) => node("scripts/run-quiet.mjs", ["t", "--", process.execPath, "-e", code], repo());
+
+  test("a pass is one line", () => {
+    const res = quiet("for (let i = 0; i < 1e5; i++) console.log('line', i)");
+    assert.equal(res.status, 0);
+    assert.match(res.stdout, /^\[PASS\] t \(\d+s\) log: \S+\n$/);
+  });
+  test("a killed command fails", { skip: isWin && "Windows has no signals" }, () => {
+    const res = quiet("process.kill(process.pid, 'SIGKILL')");
+    assert.equal(res.status, 137);
+    assert.match(res.stdout, /^\[FAIL\].*SIGKILL/);
+  });
+  test("a missing command fails", () => assert.notEqual(node("scripts/run-quiet.mjs", ["t", "--", "no-such-program-xyz"], repo()).status, 0));
+  test("a failure shows the early error, keeps the exit code and stays short", () => {
+    const res = quiet("console.log('FAILED test_refund'); for (let i = 0; i < 99; i++) console.error('w'.repeat(5000)); process.exit(3)");
+    assert.equal(res.status, 3);
+    assert.match(res.stdout, /FAILED test_refund/);
+    assert.ok(res.stdout.length < 8000, `${res.stdout.length} characters`);
+  });
+  test("arguments with spaces and quotes arrive intact", () => {
+    const dir = repo();
+    write(dir, "args.js", "require('fs').writeFileSync('out.json', JSON.stringify(process.argv.slice(2)))");
+    node("scripts/run-quiet.mjs", ["t", "--", process.execPath, "args.js", "a b", 'say "hi"', "x&y"], dir);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")), ["a b", 'say "hi"', "x&y"]);
+  });
+});
+
+/** A `gh` that answers from environment variables. Windows can't start a script as `gh`, so those tests run elsewhere. */
+function fakeGh() {
+  const bin = path.join(temp, "bin");
+  write(bin, "gh", `#!${process.execPath}
+const fs = require("fs"), args = process.argv.slice(2), e = process.env;
+if (args[0] === "pr") { if (!e.PR) process.exit(1); console.log(e.PR); }
+else if (args[1] === "repos/{owner}/{repo}") console.log('{"full_name":"o/r","default_branch":"main"}');
+else if (args.includes("PUT")) fs.writeFileSync(e.SENT, fs.readFileSync(0));
+else console.log(e.LIVE || "{}");
+`);
+  fs.chmodSync(path.join(bin, "gh"), 0o755);
+  return { ...ENV, PATH: `${bin}${path.delimiter}${ENV.PATH}` };
+}
+
+describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
+  const env = isWin ? ENV : fakeGh();
+  function project() {
+    const dir = repo();
+    const origin = `${dir}.git`;
+    git(temp, "clone", "-q", "--bare", dir, origin);
+    git(dir, "remote", "add", "origin", origin);
+    write(dir, ".gitignore", ".env\nout/\n.worktrees/\n");
+    fs.cpSync(path.join(kit, ".agents", "skills"), path.join(dir, ".agents", "skills"), { recursive: true });
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "setup");
+    git(dir, "push", "-q", "origin", "main");
+    return { dir, origin };
+  }
+  const wt = (dir, args, extra = {}) => node("scripts/worktree.mjs", args, dir, { env: { ...env, ...extra } });
+  /** Makes a branch with one pushed commit and a pull request number 7. */
+  function branch({ dir, origin }, name) {
+    const res = wt(dir, ["new", name]);
+    assert.equal(res.status, 0, res.stderr);
+    const folder = path.join(dir, ".worktrees", name.replace("/", "-"));
+    write(folder, "work.txt", "work\n");
+    git(folder, "add", ".");
+    git(folder, "commit", "-qm", "work");
+    git(folder, "push", "-q", "origin", "HEAD");
+    git(origin, "update-ref", "refs/pull/7/head", name);
+    return folder;
+  }
+  const MERGED = { PR: '{"state":"MERGED","number":7}' };
+
+  test("branches with the same slug get their own folders", () => {
+    const p = project();
+    assert.notEqual(branch(p, "feat/login"), branch(p, "fix/login"));
+  });
+  test("removes a merged branch, and leaves the main folder's branch alone", () => {
+    const p = project();
+    const folder = branch(p, "feat/a");
+    write(folder, "out/bundle.js", "build output");
+    git(p.dir, "checkout", "-qb", "my-work");
+    const res = wt(p.dir, ["cleanup", "feat/a"], MERGED);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(!fs.existsSync(folder));
+    assert.equal(git(p.dir, "branch", "--list", "feat/a"), "");
+    assert.equal(git(p.origin, "branch", "--list", "feat/a"), "");
+    assert.equal(git(p.dir, "branch", "--show-current"), "my-work");
+  });
+  test("stops and lists unsaved files, a local .env and extra commits", () => {
+    const p = project();
+    const folder = branch(p, "feat/b");
+    write(folder, "extra.txt", "x");
+    git(folder, "add", ".");
+    git(folder, "commit", "-qm", "late fix");
+    write(folder, "notes/draft.md", "x");
+    write(folder, ".env", "A=1");
+    const res = wt(p.dir, ["cleanup", "feat/b"], MERGED);
+    assert.equal(res.status, 1);
+    for (const lost of [/STOPPED: nothing was deleted/, /notes\/draft\.md/, /\.env/, /late fix/]) assert.match(res.stderr, lost);
+    assert.ok(fs.existsSync(path.join(folder, "notes/draft.md")));
+    assert.notEqual(git(p.dir, "branch", "--list", "feat/b"), "");
+  });
+  test("stops when the pull request isn't merged, or gh gives no answer", () => {
+    const p = project();
+    const folder = branch(p, "feat/c");
+    assert.equal(wt(p.dir, ["cleanup", "feat/c"], { PR: '{"state":"OPEN","number":7}' }).status, 1);
+    assert.equal(wt(p.dir, ["cleanup", "feat/c"]).status, 1);
+    assert.ok(fs.existsSync(folder));
+  });
+  test("--force-abandon says what it discards and keeps the copy on GitHub", () => {
+    const p = project();
+    const folder = branch(p, "feat/d");
+    write(folder, "draft.md", "x");
+    const res = wt(p.dir, ["cleanup", "feat/d", "--force-abandon"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /draft\.md/);
+    assert.ok(!fs.existsSync(folder));
+    assert.notEqual(git(p.origin, "branch", "--list", "feat/d"), "");
+  });
+  test("says when origin can't be reached", () => {
+    const p = project();
+    git(p.dir, "remote", "set-url", "origin", path.join(temp, "gone.git"));
+    assert.match(wt(p.dir, ["new", "feat/e"]).stderr, /couldn't reach origin/);
+  });
+});
+
+describe("GitHub protection", () => {
+  test("requires the checks that CI really creates", async () => {
+    const { REQUIRED_CHECKS } = await import("../../scripts/protect-main.mjs");
+    const ci = fs.readFileSync(path.join(kit, ".github/workflows/ci-guardrails.yml"), "utf8");
+    const [, name] = /^    name: (.+)$/m.exec(ci);
+    const systems = /os: \[(.+)\]/.exec(ci)[1].split(", ");
+    assert.deepEqual(REQUIRED_CHECKS, systems.map((os) => name.replace("${{ matrix.os }}", os)));
+  });
+  test("sends real JSON types, and only reports success after reading it back", { skip: isWin && "needs a stand-in for gh" }, () => {
+    const sent = path.join(temp, "sent.json");
+    const live = { required_pull_request_reviews: {}, enforce_admins: { enabled: true }, required_status_checks: { contexts: ["workflow-guardrails (ubuntu-latest)", "workflow-guardrails (windows-latest)"] } };
+    const go = (LIVE) => node("scripts/protect-main.mjs", [], kit, { env: { ...fakeGh(), SENT: sent, LIVE: JSON.stringify(LIVE) } });
+    assert.equal(go(live).status, 0);
+    const body = JSON.parse(fs.readFileSync(sent, "utf8"));
+    assert.equal(body.enforce_admins, true);
+    assert.equal(body.restrictions, null);
+    assert.ok(Array.isArray(body.required_status_checks.contexts));
+    assert.equal(go({}).status, 1);
+  });
+});
+
+describe("installer", () => {
+  const install = (dir, ...args) => node("scripts/install.mjs", [dir, ...args], kit);
+
+  test("adds and merges without replacing anything, and can run twice", () => {
+    const dir = repo();
+    const mine = {
+      "README.md": "my readme\n", "AGENTS.md": "# My rules\n", "CLAUDE.md": "Be kind.\n", ".gitignore": "secret-stuff/\n",
+      ".claude/settings.json": JSON.stringify({ model: "opus", permissions: { allow: ["Bash(ls)"], deny: ["Read(./x)"] } }),
+      ".claude/skills/mine/SKILL.md": "---\nname: mine\n---\n", ".githooks/pre-commit": "#!/bin/sh\necho mine\n", "docs/wiki/index.md": "my index\n",
+    };
+    for (const [file, text] of Object.entries(mine)) write(dir, file, text);
+
+    assert.equal(install(dir, "--dry-run").status, 0);
+    assert.ok(!fs.existsSync(path.join(dir, "scripts")), "a dry run changes nothing");
+
+    const res = install(dir);
+    assert.equal(res.status, 0, res.stderr);
+    const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+    for (const f of ["README.md", ".claude/skills/mine/SKILL.md", ".githooks/pre-commit", "docs/wiki/index.md"]) assert.equal(read(f), mine[f], f);
+    for (const f of ["AGENTS.md", "CLAUDE.md", ".gitignore"]) assert.ok(read(f).startsWith(mine[f].trimEnd()), f);
+    assert.match(read("AGENTS.md"), /run-quiet/);
+    assert.match(read("CLAUDE.md"), /^@AGENTS\.md$/m);
+    const settings = JSON.parse(read(".claude/settings.json"));
+    assert.equal(settings.model, "opus");
+    assert.deepEqual(settings.permissions.allow, ["Bash(ls)"]);
+    assert.ok(settings.permissions.deny.includes("Read(./x)") && settings.permissions.deny.length > 1 && settings.hooks.PreToolUse.length);
+    assert.match(res.stdout, /Left alone[\s\S]*\.githooks\/pre-commit/);
+    assert.ok(!fs.existsSync(path.join(dir, "docs/raw/interviews/2026-12-27-kit-audit-decisions")));
+
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "kit");
+    install(dir);
+    assert.equal(git(dir, "status", "--porcelain"), "", "a second run changes nothing");
+  });
+  test("leaves a settings file it can't read alone", () => {
+    const dir = repo();
+    write(dir, ".claude/settings.json", "{ // comment\n}");
+    assert.match(install(dir).stdout, /settings\.json \(couldn't merge/);
+    assert.equal(fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8"), "{ // comment\n}");
+  });
+  test("refuses a folder that isn't a repository", () => assert.equal(install(path.join(temp, "nowhere")).status, 2));
+});
+
+describe("setup and doctor", () => {
+  function installed() {
+    const dir = repo();
+    assert.equal(node("scripts/install.mjs", [dir], kit).status, 0);
+    return dir;
+  }
+  const inProject = (dir, script, ...args) => run(process.execPath, [path.join(dir, "scripts", script), ...args], dir);
+
+  const doctor = (dir) => new Promise((resolve) => {
+    spawn(process.execPath, [path.join(dir, "scripts/doctor.mjs")], { cwd: dir, env: ENV, stdio: "ignore", windowsHide: true }).on("close", resolve);
+  });
+  const edit = (dir, file, change) => write(dir, file, change(fs.readFileSync(path.join(dir, file), "utf8")));
+  const remove = (dir, file) => fs.rmSync(path.join(dir, file), { recursive: true });
+
+  const BREAKS = {
+    "Git hooks removed": (d) => remove(d, ".githooks"),
+    "CI removed": (d) => remove(d, ".github"),
+    "Antigravity hooks turned off": (d) => edit(d, ".agents/hooks.json", (s) => s.replaceAll("true", "false")),
+    "Antigravity file tools not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|view_file", "")),
+    "Claude Code hooks removed": (d) => write(d, ".claude/settings.json", "{}"),
+    "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
+    "guard broken": (d) => write(d, ".agents/hooks/lib/commands.mjs", "syntax error"),
+    "secret patterns emptied": (d) => edit(d, ".agents/hooks/lib/secrets.mjs", (s) => s.replace(/const SECRET_PATTERNS = \[[\s\S]*?\n\];/, "const SECRET_PATTERNS = [];")),
+    "skill link removed": (d) => fs.unlinkSync(path.join(d, ".claude/skills")),
+  };
+
+  test("an installed project passes, and a missing layer fails", async () => {
+    const dir = installed();
+    assert.equal(inProject(dir, "doctor.mjs").status, 1, "before setup, Git hooks are off");
+    const setup = inProject(dir, "init-workflow.mjs");
+    assert.equal(setup.status, 0, setup.stdout + setup.stderr);
+
+    const copies = ["untouched", ...Object.keys(BREAKS)].map((name, i) => {
+      const copy = `${dir}-copy-${i}`;
+      fs.cpSync(dir, copy, { recursive: true, verbatimSymlinks: true });
+      BREAKS[name]?.(copy);
+      return { name, copy };
+    });
+    const results = await Promise.all(copies.map(async ({ name, copy }) => [name, await doctor(copy)]));
+    const expected = copies.map(({ name }) => [name, name === "untouched" ? 0 : 1]);
+    assert.deepEqual(results, expected);
+  });
+
+  test("setup keeps a project's own Git hooks", () => {
+    const dir = installed();
+    git(dir, "config", "core.hooksPath", ".husky/_");
+    write(dir, ".husky/pre-commit", "npm test\n");
+    const setup = inProject(dir, "init-workflow.mjs");
+    assert.equal(git(dir, "config", "core.hooksPath"), ".husky/_");
+    assert.match(setup.stdout, /action needed/);
+    assert.equal(setup.status, 1);
+    write(dir, ".husky/pre-commit", "npm test\nnode scripts/scan-secrets.mjs --staged\n");
+    assert.equal(inProject(dir, "doctor.mjs").status, 0);
+  });
+});

@@ -1,13 +1,7 @@
 ---
 name: ponytail-coder
-description: >-
-  Write, fix, or refactor code using Ponytail Full discipline: read-first scope
-  tracing, the 6-rung minimalism ladder, mandatory tests for risky/non-trivial
-  logic, shortcut: debt markers, and concise risk reporting. Use for every code
-  implementation or bug-fix task. Do not use for docs-only wiki updates or pure
-  PR reviews.
+description: Make the smallest complete code change, with tests. Use when writing, fixing or refactoring code.
 license: MIT
-compatibility: Antigravity (agy), Claude Code, OpenAI Codex
 ---
 
 # Ponytail Coder (Full Mode — Minimalist Senior Dev Discipline)
@@ -23,7 +17,7 @@ The best code is the code never written. Solve the **complete** task with the sm
 | Target Spec | Relevant `docs/wiki/user-stories/` or issue | Exact acceptance criteria |
 
 ## Phase 1 — Read Before You Write (Never Lazy About Reading)
-1. Locate touched symbols using the `context-hygiene` search funnel (`index.md` → `fd` → `rg -l/-n` → `ast-grep`/LSP → bounded line reads).
+1. Locate touched symbols using the `context-hygiene` search funnel (file names → `rg -l` → `rg -n` → line ranges).
 2. List every place the change must reach: **callers, tests, fixtures, config, exports, migrations, wiki pages**.
 3. Check blast radius: what data could be destroyed or exposed, and which callers could break? That is real scope—speculative flexibility is not.
 4. For bug fixes: grep **every caller** of the touched function before editing, and fix the root cause once in shared code.
@@ -46,7 +40,7 @@ Stop at the **first** rung that completely solves the task:
 
 ## Phase 3 — Verification & Debt Tracking
 1. **Mandatory focused test:** Every new non-trivial branch, loop, parser, money calculation, auth/security check, or new module MUST ship with at least one small, targeted test or assertion. Trivial edits need none.
-2. **Quiet execution:** Run verification via `./scripts/run-quiet.sh <label> -- <cmd>` (or RTK-rewritten command). Inspect failure logs only on non-zero exit.
+2. **Quiet execution:** Run verification via `node scripts/run-quiet.mjs <label> -- <cmd>`. Inspect failure logs only on non-zero exit.
 3. **Deliberate shortcuts:** If a pragmatic shortcut has a known scaling or behavioral limit, leave a grep-harvestable one-line comment:
    `// shortcut: <known limit>, <when to upgrade>` (or `# shortcut: ...` in Python/Shell).
 4. **Comment discipline:** Comment only the *why* the code cannot express, in one line.

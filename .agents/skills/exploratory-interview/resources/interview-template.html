@@ -80,6 +80,8 @@
     .sticky-bar { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--border); padding: 10px 16px; z-index: 10; }
     .sticky-inner { max-width: 960px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
     .hidden { display: none !important; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    :focus-visible, .btn:focus-within { outline: 3px solid var(--primary); outline-offset: 2px; }
     .stack { display: flex; flex-direction: column; gap: 12px; }
   </style>
 </head>
@@ -97,7 +99,7 @@
         </div>
         <div class="row">
           <button class="btn" id="btn-theme" type="button">Toggle Theme</button>
-          <button class="btn" id="btn-rec" type="button">Fill Recommended</button>
+          <button class="btn" id="btn-rec" type="button">Fill Unanswered</button>
           <button class="btn" id="btn-reset" type="button">Reset</button>
         </div>
       </div>
@@ -138,10 +140,11 @@
           <p class="muted">Import exported teammate <code>.json</code> files to compare positions and surface cross-role conflicts before compiling into <code>docs/wiki/</code>.</p>
         </div>
         <div class="row">
-          <label class="btn btn-primary">Import JSONs <input id="file-merge" type="file" accept=".json" multiple class="hidden" /></label>
+          <label class="btn btn-primary">Import JSONs <input id="file-merge" type="file" accept=".json" multiple class="visually-hidden" /></label>
           <button class="btn" id="btn-clear-merge" type="button">Clear</button>
         </div>
       </div>
+      <p id="merge-msg" class="badge-warn" role="alert"></p>
       <div id="merge-list" class="stack"></div>
     </section>
 
@@ -153,7 +156,7 @@
           <button class="btn" id="pv-json" type="button">JSON</button>
         </div>
       </div>
-      <textarea id="pv-box" rows="16" readonly></textarea>
+      <textarea id="pv-box" rows="16" readonly aria-label="Export preview"></textarea>
       <div class="row">
         <button class="btn btn-primary" id="btn-copy-pv" type="button">Copy Preview</button>
         <button class="btn" id="btn-dl-json-2" type="button">Download .json</button>
@@ -163,7 +166,7 @@
 
   <div class="sticky-bar">
     <div class="sticky-inner">
-      <span class="muted" id="status-msg">Ready. Select options or fill recommended defaults.</span>
+      <span class="muted" id="status-msg" role="status">Your answers are saved in this browser as you go.</span>
       <div class="row">
         <button class="btn" id="btn-dl-json" type="button">Export JSON</button>
         <button class="btn btn-primary" id="btn-copy-md" type="button">Copy Markdown for Agent</button>
@@ -173,6 +176,7 @@
 
   <script>
     // === AGENT-CONFIGURABLE INTERVIEW SPEC (Replace this object per interview) ===
+    // Give each interview its own id: answers are saved in the browser under it.
     const INTERVIEW_CONFIG = {
       id: "project-discovery-template",
       title: "Project Exploratory Interview (Template)",
@@ -203,7 +207,22 @@
       ]
     };
 
-    const state = { name: "", role: "all", filter: false, tab: "interview", fmt: "md", answers: {}, notes: {}, openCtx: {}, imports: [] };
+    const state = { name: "", role: "all", filter: false, tab: "interview", fmt: "md", answers: {}, notes: {}, defaults: {}, openCtx: {}, imports: [] };
+    const SAVE_KEY = `interview:${INTERVIEW_CONFIG.id}`;
+    const SAVED_FIELDS = ["name", "role", "answers", "notes", "defaults"];
+
+    // Some browsers block storage for local files. The page still works there, without saving.
+    function save() {
+      try { localStorage.setItem(SAVE_KEY, JSON.stringify(Object.fromEntries(SAVED_FIELDS.map(k => [k, state[k]])))); } catch {}
+    }
+    function restore() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVE_KEY)) || {};
+        SAVED_FIELDS.forEach(k => { if (saved[k] !== undefined) state[k] = saved[k]; });
+      } catch {}
+      $("r-name").value = state.name;
+      $("r-role").value = state.role;
+    }
 
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
@@ -231,7 +250,7 @@
         const raw = state.answers[q.id];
         const ids = q.type === "multi" ? (Array.isArray(raw) ? raw : []) : (raw ? [raw] : []);
         const labels = ids.map(id => (q.options.find(o => o.id === id) || {}).label || id);
-        responses[q.id] = { question: q.title, type: q.type, selected_ids: ids, selected_labels: labels, note: (state.notes[q.id] || "").trim() };
+        responses[q.id] = { question: q.title, type: q.type, selected_ids: ids, selected_labels: labels, filled_by_default: Boolean(state.defaults[q.id]), note: (state.notes[q.id] || "").trim() };
       });
       const roleObj = INTERVIEW_CONFIG.roles.find(r => r.id === state.role) || { label: state.role };
       return {
@@ -252,6 +271,7 @@
         if (!r.selected_labels.length) out.push(`- *Unanswered*`);
         else if (q.type === "multi") r.selected_labels.forEach(l => out.push(`- [x] ${l}`));
         else out.push(`- **Selected:** ${r.selected_labels[0]}`);
+        if (r.filled_by_default) out.push(`- *Filled in from the recommendation, not chosen by the respondent*`);
         if (r.note) out.push(`- **Notes:** ${r.note}`);
         out.push("");
       });
@@ -259,6 +279,9 @@
     }
 
     function render() {
+      // Rebuilding the list drops keyboard focus, so remember where it was.
+      const focused = document.activeElement?.closest?.("[data-q], [data-ctx], [data-note]");
+      const focusedAt = focused && Object.entries(focused.dataset).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join("");
       const qs = visibleQs();
       const done = qs.filter(isDone).length;
       $("prog-fill").style.width = qs.length ? `${Math.round((done / qs.length) * 100)}%` : "0%";
@@ -268,8 +291,8 @@
         const cur = state.answers[q.id];
         const opts = q.options.map(o => {
           const sel = q.type === "multi" ? (Array.isArray(cur) && cur.includes(o.id)) : cur === o.id;
-          return `<button type="button" class="opt ${q.type === "multi" ? "multi" : ""} ${sel ? "selected" : ""}" data-q="${esc(q.id)}" data-o="${esc(o.id)}">
-            <span class="dot">${sel ? "✓" : ""}</span>
+          return `<button type="button" class="opt ${q.type === "multi" ? "multi" : ""} ${sel ? "selected" : ""}" aria-pressed="${sel}" data-q="${esc(q.id)}" data-o="${esc(o.id)}">
+            <span class="dot" aria-hidden="true">${sel ? "✓" : ""}</span>
             <div><strong>${esc(o.label)}</strong>${o.recommended ? ' <span class="badge badge-ok">Recommended</span>' : ""}<p class="muted">${esc(o.detail || "")}</p></div>
           </button>`;
         }).join("");
@@ -283,16 +306,17 @@
               </div>
               <h3>${esc(q.title)}</h3>
             </div>
-            ${q.context ? `<button type="button" class="btn" data-ctx="${esc(q.id)}">${state.openCtx[q.id] ? "Hide Context" : "Context"}</button>` : ""}
+            ${q.context ? `<button type="button" class="btn" aria-expanded="${Boolean(state.openCtx[q.id])}" data-ctx="${esc(q.id)}">${state.openCtx[q.id] ? "Hide Context" : "Context"}</button>` : ""}
           </div>
           ${q.context && state.openCtx[q.id] ? `<div class="research-box">${esc(q.context)}</div>` : ""}
-          <div class="grid-2">${opts}</div>
-          <input type="text" data-note="${esc(q.id)}" value="${esc(state.notes[q.id] || "")}" placeholder="${esc(q.notePlaceholder || "Additional notes or constraints...")}" />
+          <div class="grid-2" role="group" aria-label="${esc(q.title)}">${opts}</div>
+          <input type="text" aria-label="Notes for ${esc(q.id)}" data-note="${esc(q.id)}" value="${esc(state.notes[q.id] || "")}" placeholder="${esc(q.notePlaceholder || "Additional notes or constraints...")}" />
         </article>`;
       }).join("");
 
       document.querySelectorAll("[data-q]").forEach(b => b.addEventListener("click", () => {
         const q = INTERVIEW_CONFIG.questions.find(x => x.id === b.dataset.q);
+        delete state.defaults[q.id];
         if (q.type === "single") state.answers[q.id] = b.dataset.o;
         else {
           const arr = Array.isArray(state.answers[q.id]) ? [...state.answers[q.id]] : [];
@@ -300,10 +324,12 @@
           if (i >= 0) arr.splice(i, 1); else arr.push(b.dataset.o);
           state.answers[q.id] = arr;
         }
+        save();
         render();
       }));
       document.querySelectorAll("[data-ctx]").forEach(b => b.addEventListener("click", () => { state.openCtx[b.dataset.ctx] = !state.openCtx[b.dataset.ctx]; render(); }));
-      document.querySelectorAll("[data-note]").forEach(inp => inp.addEventListener("input", e => { state.notes[inp.dataset.note] = e.target.value; }));
+      document.querySelectorAll("[data-note]").forEach(inp => inp.addEventListener("input", e => { state.notes[inp.dataset.note] = e.target.value; save(); }));
+      if (focusedAt) document.querySelector(focusedAt)?.focus();
 
       renderPreview();
       renderMerge();
@@ -361,21 +387,30 @@
     }
 
     initHeader();
-    $("r-name").addEventListener("input", e => state.name = e.target.value);
-    $("r-role").addEventListener("change", e => { state.role = e.target.value; render(); });
+    restore();
+    $("r-name").addEventListener("input", e => { state.name = e.target.value; save(); });
+    $("r-role").addEventListener("change", e => { state.role = e.target.value; save(); render(); });
     $("r-filter").addEventListener("change", e => { state.filter = e.target.checked; render(); });
     document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
     $("btn-rec").addEventListener("click", () => {
-      INTERVIEW_CONFIG.questions.forEach(q => {
+      const open = INTERVIEW_CONFIG.questions.filter(q => !isDone(q) && q.options.some(o => o.recommended));
+      open.forEach(q => {
         const recs = q.options.filter(o => o.recommended).map(o => o.id);
-        state.answers[q.id] = q.type === "multi" ? recs : (recs[0] || "");
+        state.answers[q.id] = q.type === "multi" ? recs : recs[0];
+        state.defaults[q.id] = true;
       });
+      save();
       render();
-      $("status-msg").textContent = "Applied recommended defaults.";
+      $("status-msg").textContent = `Filled ${open.length} unanswered question(s). Your own choices weren't changed.`;
     });
-    $("btn-reset").addEventListener("click", () => { state.answers = {}; state.notes = {}; render(); });
+    $("btn-reset").addEventListener("click", () => {
+      if (!confirm("Clear all your answers and notes?")) return;
+      Object.assign(state, { answers: {}, notes: {}, defaults: {} });
+      save();
+      render();
+    });
     $("btn-theme").addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme");
+      const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
       document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
     });
     $("btn-copy-md").addEventListener("click", () => copyText(buildMarkdown(), "Markdown"));
@@ -384,11 +419,24 @@
     $("pv-md").addEventListener("click", () => { state.fmt = "md"; renderPreview(); });
     $("pv-json").addEventListener("click", () => { state.fmt = "json"; renderPreview(); });
     $("btn-copy-pv").addEventListener("click", () => copyText($("pv-box").value, state.fmt.toUpperCase()));
-    $("btn-clear-merge").addEventListener("click", () => { state.imports = []; renderMerge(); });
+    $("btn-clear-merge").addEventListener("click", () => { state.imports = []; $("merge-msg").textContent = ""; renderMerge(); });
+    function importProblem(p) {
+      if (!p?.responses || !p.respondent) return "isn't an interview export";
+      if (p.interview_id !== INTERVIEW_CONFIG.id) return "is from a different interview";
+      const valid = Object.values(p.responses).every(r => Array.isArray(r?.selected_ids) && Array.isArray(r.selected_labels));
+      return valid ? "" : "has damaged answers";
+    }
     $("file-merge").addEventListener("change", async e => {
+      const problems = [];
       for (const f of Array.from(e.target.files || [])) {
-        try { const parsed = JSON.parse(await f.text()); if (parsed?.responses) state.imports.push(parsed); } catch {}
+        let parsed = null;
+        try { parsed = JSON.parse(await f.text()); } catch {}
+        const problem = importProblem(parsed);
+        if (problem) problems.push(`${f.name} ${problem}.`);
+        else state.imports.push(parsed);
       }
+      e.target.value = "";
+      $("merge-msg").textContent = problems.length ? `Not imported: ${problems.join(" ")}` : "";
       renderMerge();
     });
     render();

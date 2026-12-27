@@ -1,19 +1,12 @@
 ---
 name: pr-reviewer
-description: >-
-  Conduct an independent, fresh-context adversarial code review of a branch,
-  diff, or GitHub PR like the senior engineer on call—auditing full touched
-  files for bugs, security flaws, real load issues, missing tests, Ponytail
-  bloat, and wiki/inventory drift. Use inside a fresh subagent during the
-  3-5 round pre-human PR review loop or when auditing code changes. Do not use
-  to author initial feature implementations.
+description: Review a branch or pull request for bugs, security problems and missing tests. Use before a person reviews it.
 license: MIT
-compatibility: Antigravity (agy), Claude Code, OpenAI Codex
 ---
 
 # Independent PR Reviewer (Fresh-Context Adversarial Loop)
 
-Always run this skill in a **fresh isolated subagent** with zero implementer bias. Review like the senior engineer who gets paged at 3 AM when this ships.
+Run this in a fresh subagent if your tool has them, so the author's reasoning doesn't influence the review. Otherwise start a new conversation. Review like the senior engineer who gets paged at 3 AM when this ships.
 
 ## Inputs
 | Source | Path / Command | Why |
@@ -30,7 +23,7 @@ Always run this skill in a **fresh isolated subagent** with zero implementer bia
 3. **Real Load & Performance:** Unbounded queries/loops, N+1 calls, missing timeouts/pagination, memory growth, blocking I/O on hot paths.
 4. **Test Coverage (Ponytail Rule):** Every new non-trivial branch, loop, parser, money, or security path MUST have a focused test that actually asserts behavior (not tautological mocks).
 5. **Ponytail Bloat Check:** Flag speculative abstractions, unused config flags, unneeded new dependencies, duplicated helpers, or code that could be replaced by an existing codebase/stdlib primitive.
-6. **Wiki & Ops Sync:** If env vars, services, DB schema, API contracts, or tasks changed, verify `docs/wiki/deployment/inventory.md`, `architecture/`, `todo.md`, `index.md`, and `log.md` were updated and `./scripts/wiki-lint.sh` passes.
+6. **Wiki & Ops Sync:** If env vars, services, DB schema, API contracts, or tasks changed, verify `docs/wiki/deployment/inventory.md`, `architecture/`, `todo.md`, `index.md`, and `log.md` were updated and `node scripts/wiki-lint.mjs` passes.
 
 ## Finding Format (Required for Every Finding)
 Report ONLY real, actionable issues—zero style nitpicking or praise filler. For each finding:
@@ -41,8 +34,9 @@ Report ONLY real, actionable issues—zero style nitpicking or praise filler. Fo
 - **How to fix:** Minimal fix (following Ponytail ladder).
 - **If ignored:** Real user/ops impact.
 
-## Loop Governance (Max 3–5 Rounds)
-- **Zero `CRITICAL`, `MAJOR`, or `CUT` findings →** Emit verdict **`APPROVED_FOR_HUMAN`** so `git-autopilot` labels the PR `ready-for-human`.
+## Rounds: one by default, three at most
+- **Zero `CRITICAL`, `MAJOR`, or `CUT` findings →** Emit verdict **`APPROVED_FOR_HUMAN`** so the author can tell the user it is ready.
 - **Findings remain →** Emit verdict **`CHANGES_REQUESTED`** with the numbered list. Return a compact brief (<30 lines when summarizing back to the orchestrator).
-- **Round cap reached (round 5) →** Emit **`ESCALATE_TO_HUMAN`** summarizing the unresolved trade-off neutrally.
+- **Still unresolved after round 3 →** Emit **`ESCALATE_TO_HUMAN`** summarizing the unresolved trade-off neutrally.
+- **Another round is worth it only** for risky changes (login, payments, stored data, security, public APIs, deployment) or after a `CRITICAL` or `MAJOR` finding.
 - **Never merge the PR.** Final merge on `main` always belongs to the human.

@@ -1,12 +1,12 @@
 # docs/CONTEXT.md — Documentation Router (ICM Layer 1)
 
-> Read this file and `wiki/index.md` BEFORE opening any other file under `docs/`.
+> Which page to open for which task. Start with `wiki/index.md` if you need project background.
 
 ## What to Load (Selective Progressive Disclosure)
 
 | Resource | When to Load | Why |
 | :--- | :--- | :--- |
-| `wiki/index.md` | Always first | 1-line catalog of every compiled wiki page |
+| `wiki/index.md` | Looking for project background | 1-line catalog of every compiled wiki page |
 | `wiki/todo.md` | Starting / finishing any task | Active backlog, branch mapping, blockers |
 | `wiki/personas/` & `wiki/user-stories/` | Scoping features or UI reviews | Target users & acceptance criteria |
 | `wiki/functional-requirements.md` | Planning or verifying behavior | Numbered `FR-NNN` behavior contracts |

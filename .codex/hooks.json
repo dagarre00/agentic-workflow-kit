@@ -1,5 +1,5 @@
 {
-  "description": "Shared cross-platform workflow guardrails (Git/Secret/Context hygiene + RTK) and context watchdog.",
+  "description": "Calls the shared guard and context reminder in .agents/hooks/.",
   "hooks": {
     "PreToolUse": [
       {
@@ -10,7 +10,7 @@
             "command": "node \"$(git rev-parse --show-toplevel)/.agents/hooks/pre_tool_use.mjs\"",
             "commandWindows": "powershell -NoProfile -Command \"$r=(git rev-parse --show-toplevel); node (Join-Path $r '.agents/hooks/pre_tool_use.mjs')\"",
             "timeout": 10,
-            "statusMessage": "Running workflow guardrails & RTK rewrite"
+            "statusMessage": "Checking against workflow rules"
           }
         ]
       }

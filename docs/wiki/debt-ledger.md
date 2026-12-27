@@ -8,7 +8,7 @@ stale_after: 30d
 
 # Ponytail Technical Debt Ledger
 
-> Auto-updated by `./scripts/harvest-debt.sh`, which scans the codebase for `shortcut: <limit>, <when to upgrade>` markers.
+> Auto-updated by `node scripts/harvest-debt.mjs`, which scans the codebase for `shortcut: <limit>, <when to upgrade>` markers.
 
 <!-- HARVEST:START -->
 | File | Line | Shortcut & Upgrade Trigger |
