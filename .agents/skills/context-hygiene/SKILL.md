@@ -38,10 +38,10 @@ Follow this strict order—stop as soon as you locate the exact target lines:
 5. **Bounded Reads:** Read ONLY the target line range (e.g., 40–120 lines around the symbol). Never open lockfiles, `dist/`, `node_modules/`, or 1,000-line files wholesale.
 
 ## 3. Quiet Command Output & RTK Compression
-- **Automatic RTK Rewriting:** When `rtk` is installed (`./scripts/init-workflow.sh --install-rtk`), `.agents/hooks/pre_tool_use.py` transparently rewrites noisy shell commands (`git`, `pytest`, `vitest`, `cargo`, `tsc`, `eslint`, `ruff`, `docker`) across Antigravity, Claude Code, and Codex—saving 56–90% of bash output tokens automatically.
+- **Automatic RTK Rewriting:** When `rtk` is installed (`./scripts/init-workflow.sh --install-rtk` or `.\scripts\init-workflow.ps1 -InstallRtk`), `.agents/hooks/pre_tool_use.mjs` transparently rewrites noisy shell commands (`git`, `pytest`, `vitest`, `cargo`, `tsc`, `eslint`, `ruff`, `docker`) across Antigravity, Claude Code, and Codex—saving 56–90% of bash output tokens automatically.
 - **Zero-Dependency Quiet Wrapper (always available):** For custom scripts, builds, or when `rtk` isn't installed, run:
   ```bash
-  ./scripts/run-quiet.sh <label> -- <command...>
+  node scripts/run-quiet.mjs <label> -- <command...>
   ```
   It captures full output into `.tmp/logs/<label>-<timestamp>.log` and prints ONLY exit status + compact failure summary + log path. On success, context cost is ~2 lines.
 - **Stack Quiet Defaults:**

@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./hooks/pre_tool_use.py",
+            "command": "node ./hooks/pre_tool_use.mjs",
             "timeout": 10
           }
         ]
@@ -19,7 +19,7 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python3 ./hooks/context_watchdog.py",
+        "command": "node ./hooks/context_watchdog.mjs",
         "timeout": 5
       }
     ]

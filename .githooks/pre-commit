@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Layer 2 Defense-in-Depth (works on GitHub Free private repos too!)
+# Layer 2 Defense-in-Depth (runs on macOS, Linux, AND Git for Windows!)
 # Blocks staging secret files, raw secret tokens, and secret values in inventory.md.
 
 staged_files="$(git diff --cached --name-only --diff-filter=ACM || true)"
@@ -39,8 +39,8 @@ if printf '%s\n' "$staged_files" | grep -qx 'docs/wiki/deployment/inventory.md';
   fi
 fi
 
-# 4. Verify .claude/skills symlink remains intact
-if [ -e ".claude/skills" ] && [ ! -L ".claude/skills" ]; then
-  echo "ERROR [pre-commit]: .claude/skills is not a symlink to ../.agents/skills (SSoT drift!)." >&2
+# 4. Verify .claude/skills link integrity (allows Unix symlink OR Windows NTFS junction)
+if printf '%s\n' "$staged_files" | grep -q '^\.claude/skills/'; then
+  echo "ERROR [pre-commit]: Do not commit duplicated files under .claude/skills/. Edit .agents/skills/ only." >&2
   exit 1
 fi

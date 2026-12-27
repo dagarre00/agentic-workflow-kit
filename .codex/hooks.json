@@ -1,13 +1,14 @@
 {
-  "description": "Shared agentic workflow guardrails (Git/Secret/Context hygiene + RTK) and context watchdog.",
+  "description": "Shared cross-platform workflow guardrails (Git/Secret/Context hygiene + RTK) and context watchdog.",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Write|Edit|apply_patch",
+        "matcher": "Bash|PowerShell|Read|Write|Edit|apply_patch",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/pre_tool_use.py\"",
+            "command": "node \"$(git rev-parse --show-toplevel)/.agents/hooks/pre_tool_use.mjs\"",
+            "commandWindows": "powershell -NoProfile -Command \"$r=(git rev-parse --show-toplevel); node (Join-Path $r '.agents/hooks/pre_tool_use.mjs')\"",
             "timeout": 10,
             "statusMessage": "Running workflow guardrails & RTK rewrite"
           }
@@ -19,7 +20,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/context_watchdog.py\"",
+            "command": "node \"$(git rev-parse --show-toplevel)/.agents/hooks/context_watchdog.mjs\"",
+            "commandWindows": "powershell -NoProfile -Command \"$r=(git rev-parse --show-toplevel); node (Join-Path $r '.agents/hooks/context_watchdog.mjs')\"",
             "timeout": 5
           }
         ]

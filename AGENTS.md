@@ -32,10 +32,10 @@
 | Full `docs/raw/` archive | Read only the specific raw file being ingested |
 | Unrelated source modules | Locate via `docs/wiki/index.md` → `fd` → `rg -l/-n` → bounded line reads |
 
-## Fast Commands (Quiet by Default)
-- Bootstrap & verify toolchain (RTK, hooks, symlinks): `./scripts/init-workflow.sh`
-- Health check across harnesses: `./scripts/doctor.sh`
-- Run any noisy command quietly: `./scripts/run-quiet.sh <label> -- <command...>`
-- Safe worktree lifecycle: `./scripts/worktree.sh <new|status|sync|cleanup> ...`
-- Deterministic wiki health check: `./scripts/wiki-lint.sh`
-- Harvest Ponytail debt markers: `./scripts/harvest-debt.sh`
+## Fast Commands (Cross-Platform: macOS, Linux, Windows)
+- Bootstrap & verify toolchain: `./scripts/init-workflow.sh` (Unix/Git Bash) or `.\scripts\init-workflow.ps1` (Windows PowerShell)
+- Health check across harnesses: `node scripts/doctor.mjs`
+- Run any noisy command quietly: `node scripts/run-quiet.mjs <label> -- <command...>`
+- Safe worktree lifecycle: `node scripts/worktree.mjs <new|status|sync|cleanup> ...`
+- Deterministic wiki health check: `node scripts/wiki-lint.mjs`
+- Harvest Ponytail debt markers: `node scripts/harvest-debt.mjs`

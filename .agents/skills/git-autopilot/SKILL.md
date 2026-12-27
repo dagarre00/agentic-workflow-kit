@@ -62,5 +62,5 @@ git push -u origin HEAD       # After rebase on your own feature branch: git pus
 This script verifies `gh pr view --json state` equals `MERGED`, deletes the remote & local branch safely, removes `.worktrees/<slug>`, and fast-forwards local `main` (`git pull --ff-only`).
 
 ## GitHub Free Account Defense-in-Depth
-- **Public repos (Free):** Run `./scripts/init-workflow.sh --setup-github-protection` to enable GitHub Rulesets on `main`.
-- **Private repos (Free):** Server-side branch protection requires GitHub Pro; safety is enforced locally via `.agents/hooks/pre_tool_use.py` + `.githooks/pre-commit` + `.githooks/pre-push` + `.github/workflows/ci-guardrails.yml`.
+- **Public repos (Free):** Run `./scripts/init-workflow.sh --setup-github-protection` (or `.\scripts\init-workflow.ps1 -SetupGithubProtection` on Windows) to enable GitHub Rulesets on `main`.
+- **Private repos (Free):** Server-side branch protection requires GitHub Pro; safety is enforced locally via `.agents/hooks/pre_tool_use.mjs` + `.githooks/pre-commit` + `.githooks/pre-push` + `.github/workflows/ci-guardrails.yml`.

@@ -24,11 +24,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Write|Edit|MultiEdit",
+        "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/pre_tool_use.py\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.agents/hooks/pre_tool_use.mjs\"",
             "timeout": 10
           }
         ]
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/context_watchdog.py\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.agents/hooks/context_watchdog.mjs\"",
             "timeout": 5
           }
         ]

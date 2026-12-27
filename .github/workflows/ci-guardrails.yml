@@ -8,20 +8,36 @@ on:
 
 jobs:
   workflow-guardrails:
-    name: workflow-guardrails
-    runs-on: ubuntu-latest
+    name: workflow-guardrails (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout (preserve symlinks)
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Verify SSoT, Hooks, Skills & Wiki Lint
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Bootstrap & Verify (Unix)
+        if: runner.os != 'Windows'
         run: |
-          chmod +x scripts/*.sh .agents/hooks/*.py .githooks/*
-          ./scripts/doctor.sh
+          chmod +x scripts/*.sh scripts/*.mjs .agents/hooks/*.mjs .githooks/*
+          ./scripts/init-workflow.sh
+
+      - name: Bootstrap & Verify (Windows PowerShell + NTFS Junction)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\scripts\init-workflow.ps1
 
       - name: Scan Diff for Secret Leaks
+        if: runner.os != 'Windows'
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             DIFF="$(git diff origin/${{ github.base_ref }}...HEAD -U0 -- . ':!*.lock' ':!package-lock.json' | grep '^+' | grep -v '^+++' || true)"

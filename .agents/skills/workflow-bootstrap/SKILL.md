@@ -19,20 +19,20 @@ Configure the factory once so every subsequent agent session runs with progressi
 | :--- | :--- | :--- |
 | Root Router | `AGENTS.md` | Verify L0 posture & routing |
 | Docs Router | `docs/CONTEXT.md` | Verify L1 load/exclusion tables |
-| Init Script | `scripts/init-workflow.sh` | Install/verify tools, symlinks, and hooks |
+| Init Script | `scripts/init-workflow.sh` / `.ps1` | Install/verify tools, symlinks/junctions, and hooks |
 
 ## Process
 
 1. **Run Toolchain & Guardrail Setup**
-   - Execute `./scripts/init-workflow.sh` (pass `--install-rtk` if the user approved installing RTK).
-   - Verify exit code `0` from `./scripts/doctor.sh`.
+   - Execute `./scripts/init-workflow.sh` (macOS/Linux/Git Bash) or `.\scripts\init-workflow.ps1` (Windows PowerShell) — add `--install-rtk` / `-InstallRtk` if the user approves installing RTK.
+   - Verify exit code `0` from `node scripts/doctor.mjs`.
    - Remind **Codex** users to run `/hooks` and trust `.codex/hooks.json` once per clone.
 
 2. **Configure GitHub Free Guardrails**
    - Detect repository visibility via `gh repo view --json isPrivate` (if a remote exists).
    - **Public repo on GitHub Free:** offer to apply a `main` branch ruleset requiring PRs and passing CI checks.
    - **Private repo on GitHub Free:** confirm server-side rulesets are unavailable on Free private repos and verify all 3 Free-tier layers are active:
-     1. Harness `PreToolUse` hooks (`.agents/hooks/pre_tool_use.py`)
+     1. Harness `PreToolUse` hooks (`.agents/hooks/pre_tool_use.mjs`)
      2. Local Git hooks (`git config core.hooksPath` == `.githooks`)
      3. GitHub Actions CI (`.github/workflows/ci-guardrails.yml`)
 
