@@ -57,23 +57,41 @@ const json = (theirs, ours) => {
   return JSON.stringify(merged) === JSON.stringify(JSON.parse(theirs)) ? theirs : `${JSON.stringify(merged, null, 2)}\n`;
 };
 
+const KIT_GITIGNORE = [
+  ".tmp/",
+  ".worktrees/",
+  ".env",
+  ".env.*",
+  "!.env.example",
+  "*.pem",
+  "*.key",
+  ".claude/settings.local.json",
+  "CLAUDE.local.md",
+  ".codex/config.local.toml",
+].join("\n");
+
 function addLines(theirs, ours) {
   const have = new Set(theirs.split(/\r?\n/).map((l) => l.trim()));
-  const missing = ours.split(/\r?\n/).filter((l) => l && !l.startsWith("#") && !have.has(l));
+  const missing = ours
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#") && !have.has(l));
   return missing.length ? append(theirs, `# agentic-workflow-kit\n${missing.join("\n")}`) : theirs;
 }
 
+const stripKitOnly = (text) => `${text.replace(/\n?<!-- kit-only:start -->[\s\S]*?<!-- kit-only:end -->\n?/g, "\n").trimEnd()}\n`;
+
 const MERGERS = {
-  "AGENTS.md": (theirs, ours) => (theirs.includes(START) ? theirs : append(theirs, `${START}\n${ours.trim()}\n${END}`)),
+  "AGENTS.md": (theirs, ours) => (theirs.includes(START) ? theirs : append(theirs, `${START}\n${stripKitOnly(ours).trim()}\n${END}`)),
   "CLAUDE.md": (theirs) => (/^@AGENTS\.md$/m.test(theirs) ? theirs : append(theirs, "@AGENTS.md")),
-  ".gitignore": addLines,
+  ".gitignore": (theirs) => addLines(theirs, KIT_GITIGNORE),
   ".gitattributes": addLines,
   ".claude/settings.json": json,
   ".agents/hooks.json": json,
   ".codex/hooks.json": json,
 };
 
-const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|docs\/raw\/interviews\/\d.*)$/;
+const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|docs\/raw\/interviews\/\d.*|docs\/wiki\/decisions\/ADR-\d+.*\.md)$/;
 
 for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && fs.existsSync(path.join(kit, f)))) {
   const from = path.join(kit, rel);
@@ -81,10 +99,11 @@ for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && 
   if (!fs.existsSync(to)) {
     if (!dryRun) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+      if (rel === "AGENTS.md") fs.writeFileSync(to, stripKitOnly(read(from)));
+      else fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
     }
     done.added.push(rel);
-  } else if (fs.readFileSync(from).equals(fs.readFileSync(to))) {
+  } else if (rel === "AGENTS.md" ? stripKitOnly(read(from)) === read(to) : fs.readFileSync(from).equals(fs.readFileSync(to))) {
     done.unchanged.push(rel);
   } else if (MERGERS[rel]) {
     try {

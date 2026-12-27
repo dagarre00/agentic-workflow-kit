@@ -20,3 +20,8 @@ These apply in every tool (Antigravity, Claude Code, Codex).
 - `docs/wiki/index.md`: what is documented. Open it when you need project background, not for every task.
 - `docs/wiki/testing-strategy.md`: this project's test commands.
 - `docs/wiki/todo.md`: current work.
+
+<!-- kit-only:start -->
+## Template repo rule (remove in projects created from this template)
+- While this repository is the `agentic-workflow-kit` template, keep `docs/wiki/` (including `decisions/`), `docs/raw/`, and `AGENTS.md` as blank starter templates. Do not add kit-specific ADRs, rules, interview archives, or project wiki files.
+<!-- kit-only:end -->

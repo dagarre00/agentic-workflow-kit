@@ -13,7 +13,8 @@ const MAX_LINE = 300;
 const TAIL_LINES = 30;
 const FAILURE_LINES = 15;
 const READ_LIMIT = 20 * 1024 * 1024;
-const FAILURE_RE = /\b(FAIL(ED|URE)?|ERROR|Error:|error(\[\w+\])?:|error TS\d+|AssertionError|panicked|Traceback)\b|^\s*(✖|✗|✕|×|not ok\b)/;
+const FAILURE_RE =
+  /\b(?:FAIL(?:ED|URE)?|ERROR|AssertionError|panicked|Traceback|error TS\d+)\b|\b\w*Error:(?!\/)|\berror(?:\[[\w-]+\])?:|^\s*(?:✖|✗|✕|×|not ok\b)/;
 
 const args = process.argv.slice(2);
 if (args.length < 3 || args[1] !== "--") {

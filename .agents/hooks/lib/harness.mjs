@@ -42,7 +42,7 @@ export function readCall(payload) {
   const isAgy = Boolean(payload.toolCall);
   const name = isAgy ? payload.toolCall.name : payload.tool_name;
   const args = (isAgy ? payload.toolCall.args : payload.tool_input) || {};
-  const base = payload.workspacePaths?.[0] || payload.cwd || PROJECT_ROOT;
+  const base = payload.cwd || payload.workspacePaths?.[0] || PROJECT_ROOT;
   const kind = KINDS[name];
 
   let content = kind === "write" ? textValues(args).join("\n") : "";

@@ -4,59 +4,27 @@ description: Update, query or check the docs in docs/wiki. Use when facts, servi
 license: MIT
 ---
 
-# Wiki Maintainer (ICM + LLM Wiki + OKF v0.2)
+# Wiki maintainer
 
-Keep `docs/` as a compounding, trustworthy, progressive-disclosure knowledge base owned by agents and audited deterministically.
+Keep `docs/` a progressive-disclosure knowledge base verified by `node scripts/wiki-lint.mjs`.
 
-## Core Invariants
-1. **`docs/raw/` is strictly immutable:** Agents read raw inputs (interviews, transcripts, UI reviews, external specs) and NEVER overwrite them.
-2. **One canonical home per fact:** Update the single canonical page and link to it; never copy-paste specs across pages.
-3. **Progressive disclosure always:** Read `docs/CONTEXT.md` (L1) and `docs/wiki/index.md` FIRST, then open only the 1–3 pages required.
-4. **OKF v0.2 frontmatter on every `docs/wiki/**/*.md` page:**
-   ```yaml
-   ---
-   type: overview | todo | persona | story | requirement | nfr | architecture | adr | design | inventory | runbook | testing | debt | glossary
-   status: draft | active | superseded | deprecated
-   sources: ["raw/..."]
-   verified: YYYY-MM-DD
-   stale_after: 90d
-   ---
-   ```
-5. **Zero secret values in `docs/wiki/deployment/inventory.md`:** Record service names, environments, URLs, secret **key names**, secret manager/vault paths, owners, and rotation cadence ONLY. Never paste real keys, passwords, tokens, or connection strings with credentials.
-6. **ADRs are immutable once `active`:** Never silently rewrite an accepted ADR. Create a new `ADR-NNNN-*.md` and mark the old ADR `status: superseded` with a link forward.
+## Invariants
+1. **Template repo guard:** While working inside `agentic-workflow-kit` itself (before cloning into a real project), keep `docs/wiki/` (including `decisions/`) and `docs/raw/` as blank starter templates—do not add kit-specific ADRs, rules, or wiki entries.
+2. **`docs/raw/` is immutable:** never edit or delete archived raw files.
+3. **One canonical home per fact:** update one page and link to it; read `docs/wiki/index.md` first and open only 1–3 needed pages.
+4. **OKF v0.2 frontmatter** on every `docs/wiki/**/*.md` page:
+   `type`, `status` (`draft|active|superseded|deprecated`), `sources: ["raw/..."]`, `verified: YYYY-MM-DD`, `stale_after: 90d`.
+5. **Zero secret values in `docs/wiki/deployment/inventory.md`:** list names, environments, vault paths, owners, and rotation only.
+6. **Immutable active ADRs:** never rewrite an accepted ADR; add `ADR-NNNN-<slug>.md` and mark the old one `status: superseded` with a forward link.
 
 ## Operations
-
-### 1. Ingest (New Raw Source → Compiled Wiki)
-1. Confirm the raw artifact is saved in `docs/raw/<category>/`.
-2. Read `docs/wiki/index.md` to identify every wiki page impacted (typically 2–8 pages).
-3. Update each affected page, cite the raw file in `sources:`, bump `verified:` to today, and flag any contradiction with existing pages explicitly.
-4. Update `docs/wiki/index.md` (1 concise line per page) and append a line to `docs/wiki/log.md`:
-   `## [YYYY-MM-DD] ingest | <Source Title> -> updated <pages>`
-
-### 2. PR Auto-Sync (Run Before Opening Any Code PR)
-Check whether the code diff impacts any of the following and update in the same PR:
-- New/changed env vars or cloud services → `docs/wiki/deployment/inventory.md`
-- Schema / migration / endpoint changes → `docs/wiki/architecture/data-model.md`, `api-contracts.md`, `overview.md`
-- Completed/new tasks or blockers → `docs/wiki/todo.md`
-- Accepted user story or FR → `docs/wiki/user-stories/`, `functional-requirements.md`
-- UI token or component change → `docs/wiki/design-system.md`
-- Test/lint command change → `docs/wiki/testing-strategy.md`
-- New `shortcut:` markers → run `node scripts/harvest-debt.mjs` to refresh `docs/wiki/debt-ledger.md`
-- Update `docs/wiki/index.md` and append `## [YYYY-MM-DD] sync | <PR/branch summary>` to `docs/wiki/log.md`.
-
-### 3. Query (Index-First Synthesis)
-1. Read `docs/wiki/index.md` first (never grep all docs blindly).
-2. Open only the relevant pages + cited `docs/raw/` files if exact source precision is needed.
-3. If the answer produces a valuable synthesis/comparison, file it back as a wiki page and register it in `index.md` + `log.md`.
-
-### 4. Lint (Periodic / Pre-Release Health Audit)
-1. Run the script: `node scripts/wiki-lint.mjs` (checks OKF frontmatter, broken relative links, unlisted pages missing from `index.md`, expired `stale_after` dates, and secret patterns in `inventory.md`).
-2. Perform semantic check for contradictions between code/ADRs/specs and orphan concepts.
-3. Append `## [YYYY-MM-DD] lint | <findings summary>` to `docs/wiki/log.md` and report fixes or open questions.
-
-## Completion Audit
-- [ ] `node scripts/wiki-lint.mjs` exits `0`.
-- [ ] Every modified/added page has valid OKF v0.2 frontmatter and appears in `docs/wiki/index.md`.
-- [ ] `docs/wiki/log.md` has a chronological entry for the operation.
-- [ ] `docs/wiki/deployment/inventory.md` contains zero secret values.
+- **Ingest raw source:** verify file in `docs/raw/<category>/` → update impacted `docs/wiki/` pages citing `sources:` and today's `verified:` → update `index.md` → append `## [YYYY-MM-DD] ingest | <title> -> <pages>` to `log.md`.
+- **PR auto-sync:** in the same PR, update any affected page:
+  - Env vars/services → `deployment/inventory.md` (names only)
+  - Schema/endpoints → `architecture/data-model.md`, `api-contracts.md`, `overview.md`
+  - Tasks/blockers → `todo.md` · FRs/stories → `functional-requirements.md`, `user-stories/`
+  - UI tokens/components → `design-system.md` · Test commands → `testing-strategy.md`
+  - New `shortcut:` comments → run `node scripts/harvest-debt.mjs`
+  - Update `index.md` and append `## [YYYY-MM-DD] sync | <summary>` to `log.md`.
+- **Query:** open `docs/wiki/index.md` first, read only the relevant pages/raw sources, and file reusable syntheses back to the wiki.
+- **Lint:** run `node scripts/wiki-lint.mjs` (exits `0`), check for semantic contradictions, and log `## [YYYY-MM-DD] lint | <summary>`.

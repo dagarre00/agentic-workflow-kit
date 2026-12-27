@@ -38,6 +38,19 @@ const SKIP_DIRS = new Set([
   ".claude",
 ]);
 
+const SKIP_FILES = new Set([
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "Cargo.lock",
+  "poetry.lock",
+  "uv.lock",
+  "composer.lock",
+  "Gemfile.lock",
+]);
+
 const rows = [];
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -45,7 +58,7 @@ function walk(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(full);
-    } else if (entry.isFile() && !entry.name.startsWith("harvest-debt.")) {
+    } else if (entry.isFile() && !entry.name.startsWith("harvest-debt.") && !SKIP_FILES.has(entry.name)) {
       let text;
       try {
         const buf = fs.readFileSync(full);
@@ -79,10 +92,16 @@ const table = [
   "<!-- HARVEST:END -->",
 ].join("\n");
 
+const MARKER_RE = /<!-- HARVEST:START -->[\s\S]*?<!-- HARVEST:END -->/;
+const current = fs.readFileSync(ledger, "utf8");
+if (!MARKER_RE.test(current)) {
+  console.error("ERROR: docs/wiki/debt-ledger.md is missing HARVEST:START/END markers.");
+  process.exit(1);
+}
+
 const today = new Date().toISOString().slice(0, 10);
-const updated = fs
-  .readFileSync(ledger, "utf8")
-  .replace(/<!-- HARVEST:START -->[\s\S]*?<!-- HARVEST:END -->/, table)
+const updated = current
+  .replace(MARKER_RE, () => table)
   .replace(/^verified:\s*\S+/m, `verified: ${today}`);
 
 fs.writeFileSync(ledger, updated, "utf8");
