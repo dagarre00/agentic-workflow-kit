@@ -1,66 +1,51 @@
 ---
 name: git-autopilot
-description: >-
-  Manage end-to-end autonomous Git and GitHub lifecycle using trunk-based
-  short-lived branches, isolated git worktrees, Conventional Commits, PR
-  creation, fresh-agent review loops, and PR-verified post-merge cleanup while
-  enforcing the human merge gate on main. Use for any branching, committing,
-  pushing, PR, rebase, or cleanup task. Do not use for writing code specs or
-  conducting interviews.
+description: Branch, commit, open a pull request and clean up after the merge. Use for any Git or GitHub task.
 license: MIT
-compatibility: Antigravity (agy), Claude Code, OpenAI Codex
 ---
 
-# Git Autopilot (Trunk-Based Worktrees + Human Gate on `main`)
+# Git autopilot
 
-Agents own 100% of Git operations cleanly and safely. Humans review outcomes and hold the **final approval & squash-merge gate on `main`**.
+A person approves and merges every pull request. Everything before and after that is yours.
 
-## Hard Invariants (Enforced by Hooks + `.githooks/`)
-- **NEVER** commit directly to `main`, push directly to `main`, force-push `main`, or run `gh pr merge` into `main`.
-- **NEVER** delete a branch with `git branch -D` directly—always use `./scripts/worktree.sh cleanup` so `gh` verifies the PR is `MERGED` first.
-- **NEVER** branch from stale local `main`—always fetch `origin/main` first.
-- **Keep PRs small & focused:** target **<400 LOC** changed per PR; decompose larger epics into sequential PRs.
+## What protects `main`
+| Layer | Stops | Limits |
+| :--- | :--- | :--- |
+| GitHub branch protection | Direct pushes, merges with failing checks | On GitHub Free, public repositories only |
+| `.githooks/` | Commits with secrets, pushes to `main` | Skipped by `--no-verify` |
+| Agent guard (`.agents/hooks/`) | Common accidents, before they run | Reads command text, so unusual commands get past it |
 
-## Workflow Lifecycle
+If a layer blocks you, don't look for another way to run the same thing. Tell the user.
 
-### 1. Start Task in an Isolated Worktree
+## 1. Start
 ```bash
-./scripts/worktree.sh new <type>/<slug>
-# Allowed <type>: feat | fix | refactor | docs | chore | test | ci
-# Creates .worktrees/<slug> branched from fresh origin/main
+node scripts/worktree.mjs new <type>/<slug>   # feat, fix, refactor, docs, chore, test or ci
 ```
-- Run all implementation, testing, and commits inside `.worktrees/<slug>` so concurrent subagents never collide.
-- Update `docs/wiki/todo.md` to mark the task `in-progress` with its branch name.
+Work in the folder it prints. Aim for under 400 changed lines per pull request.
 
-### 2. Atomic Conventional Commits
-- Format: `<type>(<scope>): <imperative summary>` (e.g., `feat(auth): validate session token expiry`).
-- Stage explicit paths—avoid blind `git add -A` when scratch files exist.
-- Before pushing, run quiet verification:
-  - Stack lint + typecheck + unit tests via `./scripts/run-quiet.sh`
-  - `./scripts/wiki-lint.sh` (verify wiki sync & zero secrets in `inventory.md`)
-  - `./scripts/harvest-debt.sh` (if any `shortcut:` comments were added/removed)
+## 2. Commit
+- Use `<type>(<scope>): <imperative summary>`, for example `fix(auth): reject expired tokens`.
+- Stage named files, not `git add -A`.
+- Before pushing, run the project's tests, lint and type checks through `node scripts/run-quiet.mjs`, and `node scripts/wiki-lint.mjs` if docs changed.
 
-### 3. Rebase & Push Safely
+## 3. Push
 ```bash
-./scripts/worktree.sh sync    # Fetches origin/main and rebases cleanly
-git push -u origin HEAD       # After rebase on your own feature branch: git push --force-with-lease
+node scripts/worktree.mjs sync   # rebases onto the latest main
+git push -u origin HEAD          # after a rebase of a pushed branch: git push --force-with-lease
 ```
 
-### 4. Open PR & Run Fresh-Context Adversarial Review Loop (3–5 Rounds)
-1. Open the PR with `gh pr create --fill` using `.github/pull_request_template.md` (include scope, test evidence, Ponytail skipped/risk lines, wiki pages updated, and any HTML UI/interview links).
-2. Spawn a **fresh independent subagent** using the `pr-reviewer` skill (`max 5 rounds`, stop early on zero findings):
-   - Reviewer inspects touched files + diff and posts structured findings (or inline PR comments).
-   - Implementer fixes valid findings, replies with rationale for any rejected finding (passing rejection reasons to the next reviewer so rejected nits never loop), pushes, and re-runs quiet tests.
-   - If still finding issues after round 5, stop and escalate to the human with remaining trade-offs.
-3. Verify GitHub Actions CI (`gh pr checks --watch` or quiet poll) is green.
-4. Apply label `ready-for-human` (`gh pr edit --add-label ready-for-human`, creating the label if missing) and notify the human reviewer with a concise 1-screen summary.
+## 4. Review
+1. Open the pull request with `.github/pull_request_template.md` filled in.
+2. Run **one** review round with `pr-reviewer`, in a fresh subagent if your tool has them.
+3. Fix what is valid. Give a reason for anything you reject.
+4. Do another round, up to **three in total**, only if the change is risky: login or permissions, payments, stored data or migrations, security, public APIs, deployment, or a serious finding in the last round.
+5. When checks pass, tell the user it is ready, what changed and what you didn't check.
 
-### 5. Post-Merge Cleanup (After Human Squash-Merges on GitHub)
+## 5. Clean up after the merge
 ```bash
-./scripts/worktree.sh cleanup <type>/<slug>
+node scripts/worktree.mjs cleanup <type>/<slug>
 ```
-This script verifies `gh pr view --json state` equals `MERGED`, deletes the remote & local branch safely, removes `.worktrees/<slug>`, and fast-forwards local `main` (`git pull --ff-only`).
+If it stops, it lists files or commits that exist nowhere else. Show the user that list and ask. Use `--force-abandon` only after they agree to lose it.
 
-## GitHub Free Account Defense-in-Depth
-- **Public repos (Free):** Run `./scripts/init-workflow.sh --setup-github-protection` (or `.\scripts\init-workflow.ps1 -SetupGithubProtection` on Windows) to enable GitHub Rulesets on `main`.
-- **Private repos (Free):** Server-side branch protection requires GitHub Pro; safety is enforced locally via `.agents/hooks/pre_tool_use.mjs` + `.githooks/pre-commit` + `.githooks/pre-push` + `.github/workflows/ci-guardrails.yml`.
+## Turning on branch protection
+Someone with admin rights runs `node scripts/protect-main.mjs`. Use `--check` to see the current state.

@@ -1,159 +1,170 @@
 #!/usr/bin/env node
 /**
- * Cross-platform Safe Git Worktree & Trunk-Based Branch Manager (macOS, Linux, Windows).
+ * One branch and one folder per task.
  * Usage:
  *   node scripts/worktree.mjs new <type>/<slug>
- *   node scripts/worktree.mjs status
- *   node scripts/worktree.mjs sync
+ *   node scripts/worktree.mjs status | sync | list
  *   node scripts/worktree.mjs cleanup <branch> [--force-abandon]
- *   node scripts/worktree.mjs list
  */
-
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { isEnvFile } from "../.agents/hooks/lib/secrets.mjs";
+import { linkSkills } from "./lib/link-skills.mjs";
 
-function run(bin, args, cwd, opts = {}) {
-  return spawnSync(bin, args, {
-    cwd,
-    encoding: "utf8",
-    windowsHide: true,
-    ...opts,
-  });
+const TYPES = ["feat", "fix", "refactor", "docs", "chore", "test", "ci"];
+
+function run(bin, args, cwd) {
+  return spawnSync(bin, args, { cwd, encoding: "utf8", windowsHide: true });
 }
 
-function mustGit(args, cwd) {
+function fail(message, code = 1) {
+  console.error(message);
+  process.exit(code);
+}
+
+function git(args, cwd = mainRoot) {
   const res = run("git", args, cwd);
-  if (res.status !== 0) {
-    console.error((res.stderr || res.stdout || "git command failed").trim());
-    process.exit(res.status || 1);
-  }
+  if (res.status !== 0) fail((res.stderr || res.stdout || `git ${args[0]} failed`).trim());
   return res.stdout.trim();
 }
 
-const repoRoot = mustGit(["rev-parse", "--show-toplevel"], process.cwd());
-const commonGit = mustGit(["rev-parse", "--git-common-dir"], repoRoot);
-const mainRoot = path.resolve(repoRoot, commonGit, "..");
-const worktreeDir = path.join(mainRoot, ".worktrees");
+const gitOk = (args, cwd = mainRoot) => run("git", args, cwd).status === 0;
+const lines = (text) => text.split(/\r?\n/).filter(Boolean);
 
-const [cmd = "help", ...rest] = process.argv.slice(2);
+const here = git(["rev-parse", "--show-toplevel"], process.cwd());
+const mainRoot = path.resolve(here, git(["rev-parse", "--git-common-dir"], here), "..");
+const hasOrigin = gitOk(["remote", "get-url", "origin"]);
 
-function validateBranch(b) {
-  if (!/^(feat|fix|refactor|docs|chore|test|ci)\/[a-z0-9][a-z0-9._-]*$/.test(b)) {
-    console.error(
-      `ERROR: Branch '${b}' must match <type>/<kebab-slug> (types: feat, fix, refactor, docs, chore, test, ci).`
-    );
-    process.exit(1);
-  }
-}
-
-function baseRef() {
-  if (run("git", ["remote", "get-url", "origin"], mainRoot).status === 0) {
-    run("git", ["fetch", "--prune", "origin", "main"], mainRoot);
-    if (run("git", ["rev-parse", "--verify", "origin/main"], mainRoot).status === 0) {
-      return "origin/main";
-    }
+function defaultBranch() {
+  const remoteHead = run("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], mainRoot);
+  if (remoteHead.status === 0) return remoteHead.stdout.trim().replace(/^origin\//, "");
+  for (const name of ["main", "master"]) {
+    if (gitOk(["rev-parse", "--verify", `origin/${name}`]) || gitOk(["rev-parse", "--verify", name])) return name;
   }
   return "main";
 }
+const trunk = defaultBranch();
 
-if (cmd === "new") {
-  const branch = rest[0] || "";
-  if (!branch) {
-    console.error("Usage: node scripts/worktree.mjs new <type>/<slug>");
-    process.exit(2);
-  }
-  validateBranch(branch);
-  const slug = branch.slice(branch.indexOf("/") + 1);
-  const wtPath = path.join(worktreeDir, slug);
-  const base = baseRef();
-  fs.mkdirSync(worktreeDir, { recursive: true });
-  if (fs.existsSync(wtPath)) {
-    console.error(`ERROR: Worktree path already exists: ${wtPath}`);
-    process.exit(1);
-  }
-  mustGit(["worktree", "add", "-b", branch, wtPath, base], mainRoot);
-  // On Windows without core.symlinks, repair .claude/skills inside the new worktree with an NTFS junction
-  if (process.platform === "win32") {
-    const wtSkills = path.join(wtPath, ".claude", "skills");
-    const wtTarget = path.join(wtPath, ".agents", "skills");
-    try {
-      const stat = fs.lstatSync(wtSkills);
-      if (!stat.isSymbolicLink() && !stat.isDirectory()) {
-        fs.unlinkSync(wtSkills);
-        fs.symlinkSync(wtTarget, wtSkills, "junction");
-        run("git", ["update-index", "--skip-worktree", ".claude/skills"], wtPath);
-      }
-    } catch {
-      // ignore if already healthy
-    }
-  }
-  console.log(`[ok] Created isolated worktree: ${wtPath} (branch: ${branch}, base: ${base})`);
-  console.log(`Next: work inside ${wtPath}, commit with Conventional Commits, and push.`);
-} else if (cmd === "status") {
-  const curBranch = run("git", ["symbolic-ref", "--short", "HEAD"], repoRoot).stdout.trim() || "DETACHED";
-  const dirty = run("git", ["status", "--porcelain"], repoRoot)
-    .stdout.split(/\r?\n/)
-    .filter(Boolean).length;
-  console.log(`Branch:   ${curBranch}`);
-  console.log(`Worktree: ${repoRoot}`);
-  console.log(`Dirty:    ${dirty} file(s)`);
-  if (curBranch !== "main" && run("git", ["remote", "get-url", "origin"], repoRoot).status === 0) {
-    const pr = run("gh", ["pr", "view", curBranch, "--json", "number,state,url"], repoRoot);
-    console.log(`PR:       ${pr.status === 0 ? pr.stdout.trim() : "none open yet"}`);
-  }
-} else if (cmd === "sync") {
-  const curBranch = mustGit(["symbolic-ref", "--short", "HEAD"], repoRoot);
-  if (curBranch === "main" || curBranch === "master") {
-    if (run("git", ["remote", "get-url", "origin"], repoRoot).status === 0) {
-      mustGit(["pull", "--ff-only", "origin", curBranch], repoRoot);
-    }
-    console.log(`[ok] Synced ${curBranch} (fast-forward only).`);
-  } else {
-    const base = baseRef();
-    mustGit(["rebase", base], repoRoot);
-    console.log(`[ok] Rebased ${curBranch} cleanly onto ${base}.`);
-  }
-} else if (cmd === "cleanup") {
-  const branch = rest[0] || "";
-  const forceFlag = rest[1] || "";
-  if (!branch) {
-    console.error("Usage: node scripts/worktree.mjs cleanup <branch> [--force-abandon]");
-    process.exit(2);
-  }
-  if (branch === "main" || branch === "master") {
-    console.error(`ERROR: Refusing to delete protected branch '${branch}'.`);
-    process.exit(1);
-  }
-  if (forceFlag !== "--force-abandon") {
-    const ghRes = run("gh", ["pr", "view", branch, "--json", "state", "--jq", ".state"], mainRoot);
-    const prState = ghRes.status === 0 ? ghRes.stdout.trim() : "UNKNOWN";
-    if (prState !== "MERGED") {
-      console.error(
-        `ERROR: PR for '${branch}' has state '${prState}' (expected MERGED). Refusing deletion to prevent lost work.`
-      );
-      console.error("  Pass --force-abandon only when explicitly discarding an unmerged spike.");
-      process.exit(1);
-    }
-  }
-  const slug = branch.slice(branch.indexOf("/") + 1);
-  const wtPath = path.join(worktreeDir, slug);
-  if (fs.existsSync(wtPath)) {
-    mustGit(["worktree", "remove", "--force", wtPath], mainRoot);
-    console.log(`[ok] Removed worktree ${wtPath}`);
-  }
-  if (run("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], mainRoot).status === 0) {
-    mustGit(["branch", "-D", branch], mainRoot);
-    console.log(`[ok] Deleted local branch ${branch}`);
-  }
-  if (run("git", ["remote", "get-url", "origin"], mainRoot).status === 0) {
-    run("git", ["push", "origin", "--delete", branch], mainRoot);
-    run("git", ["checkout", "main"], mainRoot);
-    run("git", ["pull", "--ff-only", "origin", "main"], mainRoot);
-  }
-  console.log(`[ok] Cleanup complete for ${branch}.`);
-} else if (cmd === "list") {
-  console.log(mustGit(["worktree", "list"], mainRoot));
-} else {
-  console.log("Usage: node scripts/worktree.mjs <new|status|sync|cleanup|list> [args...]");
+/** Fetches the newest trunk and returns the ref to branch from. Says so when it may be old. */
+function freshBase() {
+  if (!hasOrigin) return trunk;
+  const fetched = gitOk(["fetch", "--prune", "origin", trunk]);
+  if (!gitOk(["rev-parse", "--verify", `origin/${trunk}`])) return trunk;
+  if (!fetched) console.error(`WARNING: couldn't reach origin. Using the last downloaded origin/${trunk}, which may be old.`);
+  return `origin/${trunk}`;
 }
+
+function findWorktree(branch) {
+  for (const block of git(["worktree", "list", "--porcelain"]).split(/\r?\n\r?\n/)) {
+    if (lines(block).includes(`branch refs/heads/${branch}`)) return path.resolve(lines(block)[0].replace(/^worktree /, ""));
+  }
+  return null;
+}
+
+/** Files in the worktree that exist nowhere else. */
+function unsavedFiles(dir) {
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+  return lines(git(["-c", "core.quotePath=false", "status", "--porcelain", "--ignored", "--untracked-files=all"], dir)).filter((line) => {
+    if (!line.startsWith("!!")) return true;
+    // Ignored files are build output, except .env files, which matter unless the main folder has the same one.
+    const file = line.slice(3);
+    return isEnvFile(file) && read(path.join(dir, file)) !== read(path.join(mainRoot, file));
+  });
+}
+
+/** The pull request's state, and the commits on `branch` that it doesn't contain. */
+function pullRequest(branch) {
+  const res = run("gh", ["pr", "view", branch, "--json", "state,number"], mainRoot);
+  if (res.status !== 0) return { state: "NOT FOUND" };
+  const { state, number } = JSON.parse(res.stdout);
+  if (!gitOk(["fetch", "origin", `refs/pull/${number}/head`])) return { state, number };
+  return { state, number, head: git(["rev-parse", "FETCH_HEAD"]) };
+}
+
+const commands = {
+  new([branch = ""]) {
+    if (!new RegExp(`^(${TYPES.join("|")})/[a-z0-9][a-z0-9._-]*$`).test(branch)) {
+      fail(`ERROR: '${branch}' must look like <type>/<slug>, where type is one of ${TYPES.join(", ")}.`, 2);
+    }
+    // The type is part of the folder name, so feat/login and fix/login never share a folder.
+    const dir = path.join(mainRoot, ".worktrees", branch.replace("/", "-"));
+    if (fs.existsSync(dir)) fail(`ERROR: ${dir} already exists.`);
+    const base = freshBase();
+    git(["worktree", "add", "--no-track", "-b", branch, dir, base]);
+    linkSkills(dir);
+    console.log(`[ok] ${branch} from ${base}\nWork in: ${dir}`);
+  },
+
+  status() {
+    const branch = run("git", ["symbolic-ref", "--short", "HEAD"], here).stdout.trim() || "(no branch)";
+    console.log(`Branch: ${branch}\nFolder: ${here}\nUnsaved files: ${lines(git(["status", "--porcelain"], here)).length}`);
+    if (branch !== trunk && hasOrigin) {
+      const pr = run("gh", ["pr", "view", branch, "--json", "number,state,url"], here);
+      console.log(`Pull request: ${pr.status === 0 ? pr.stdout.trim() : "none found"}`);
+    }
+  },
+
+  sync() {
+    const branch = git(["symbolic-ref", "--short", "HEAD"], here);
+    if (branch === trunk) {
+      if (hasOrigin) git(["pull", "--ff-only", "origin", trunk], here);
+      console.log(`[ok] ${trunk} is up to date.`);
+      return;
+    }
+    const base = freshBase();
+    git(["rebase", base], here);
+    console.log(`[ok] Rebased ${branch} onto ${base}.`);
+  },
+
+  cleanup([branch, flag]) {
+    if (!branch) fail("Usage: node scripts/worktree.mjs cleanup <branch> [--force-abandon]", 2);
+    if ([trunk, "main", "master"].includes(branch)) fail(`ERROR: refusing to delete '${branch}'.`);
+    const abandon = flag === "--force-abandon";
+    const exists = gitOk(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+    const dir = findWorktree(branch);
+    if (dir === mainRoot) fail(`ERROR: '${branch}' is checked out in the main folder. Switch it to ${trunk} first.`);
+
+    const pr = pullRequest(branch);
+    const problems = [];
+    if (pr.state !== "MERGED") problems.push(`The pull request isn't merged (state: ${pr.state}).`);
+    else if (!pr.head) problems.push("Couldn't download the merged pull request to compare it with your branch.");
+
+    const files = dir ? unsavedFiles(dir) : [];
+    if (files.length) problems.push(`Files not committed:\n    ${files.join("\n    ")}`);
+
+    // Compare with the pull request itself: after a squash merge the commits never appear on the trunk.
+    const known = pr.state === "MERGED" && pr.head ? [pr.head] : ["--remotes", ...(gitOk(["rev-parse", "--verify", trunk]) ? [trunk] : [])];
+    const commits = exists ? lines(git(["log", "--oneline", branch, "--not", ...known])) : [];
+    if (commits.length) problems.push(`Commits that would be lost:\n    ${commits.join("\n    ")}`);
+
+    if (problems.length) {
+      console.error(`${abandon ? "Discarding" : "STOPPED: nothing was deleted"}: ${branch}`);
+      for (const p of problems) console.error(`  - ${p}`);
+      if (!abandon) {
+        fail("Commit and push what matters. Use --force-abandon only when the user has agreed to lose what is listed.");
+      }
+    }
+
+    // Without --force, git also refuses to delete unsaved files, so a mistake above still can't lose them.
+    if (dir) git(["worktree", "remove", ...(abandon ? ["--force"] : []), dir]);
+    if (exists) git(["branch", "-D", branch]);
+    if (hasOrigin && gitOk(["ls-remote", "--exit-code", "--heads", "origin", branch])) {
+      if (pr.state !== "MERGED") console.log(`Kept origin/${branch}, because its pull request isn't merged.`);
+      else if (!gitOk(["push", "origin", "--delete", branch])) console.error(`WARNING: couldn't delete origin/${branch}.`);
+    }
+    const current = run("git", ["symbolic-ref", "--short", "HEAD"], mainRoot).stdout.trim();
+    if (hasOrigin && current === trunk && !gitOk(["pull", "--ff-only", "origin", trunk])) {
+      console.error(`WARNING: couldn't update ${trunk}. Run \`git pull --ff-only\` yourself.`);
+    }
+    console.log(`[ok] Removed ${branch}.`);
+  },
+
+  list() {
+    console.log(git(["worktree", "list"]));
+  },
+};
+
+const [name, ...args] = process.argv.slice(2);
+if (!commands[name]) fail("Usage: node scripts/worktree.mjs <new|status|sync|cleanup|list> [args]", 2);
+commands[name](args);

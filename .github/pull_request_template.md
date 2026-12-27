@@ -5,8 +5,8 @@
 ## Verification Evidence (Quiet Outputs)
 - [ ] Lint & typecheck passed
 - [ ] Focused tests added for every new non-trivial branch / security boundary
-- [ ] `./scripts/wiki-lint.sh` passed
-- [ ] Fresh-context `pr-reviewer` rounds completed: `X / 5` — Verdict: `APPROVED_FOR_HUMAN`
+- [ ] `node scripts/wiki-lint.mjs` passed
+- [ ] `pr-reviewer` rounds: `1` (up to 3 for risky changes) — Verdict: `APPROVED_FOR_HUMAN`
 
 ## Wiki & Ops Sync
 - [ ] Updated affected `docs/wiki/` pages + `index.md` + `log.md`

@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
+# Blocks pushes to main from this clone. Branch protection on GitHub is what enforces it for everyone.
 set -euo pipefail
 
-# Layer 2 Defense-in-Depth (essential for GitHub Free private repos without server-side Rulesets)
-# Blocks direct pushes and force pushes to main/master unless explicitly overridden by a human.
+[ "${ALLOW_MAIN_PUSH:-0}" = "1" ] && exit 0
 
-if [ "${ALLOW_MAIN_PUSH:-0}" = "1" ]; then
-  exit 0
-fi
-
-while read -r local_ref local_sha remote_ref remote_sha; do
+while read -r _ _ remote_ref _; do
   case "$remote_ref" in
     refs/heads/main|refs/heads/master)
-      echo "ERROR [pre-push]: Direct push to protected branch '$remote_ref' is blocked." >&2
-      echo "  Workflow policy: push a short-lived task branch and open a PR for human merge." >&2
-      echo "  (Human bootstrap override: ALLOW_MAIN_PUSH=1 git push ...)" >&2
+      echo "ERROR [pre-push]: push a branch and open a pull request instead of pushing to ${remote_ref#refs/heads/}." >&2
+      echo "  A person setting up a new repository can use: ALLOW_MAIN_PUSH=1 git push ..." >&2
       exit 1
       ;;
   esac

@@ -1,14 +1,7 @@
 ---
 name: exploratory-interview
-description: >-
-  Generate shareable, offline, role-aware rich HTML exploratory interviews for
-  solo builders or cross-functional teams (PM, Tech Lead, Designer, DevOps/Sec,
-  QA, Client), and ingest exported JSON/Markdown answers into docs/raw/ and
-  docs/wiki/ while surfacing cross-role conflicts. Use when scoping a new
-  project, epic, architecture change, or ambiguous requirements. Do not use for
-  trivial single-file bug fixes or UI visual variant comparisons.
+description: Build an offline HTML interview to settle requirements, or process its answers. Use for new projects, big features or unclear goals.
 license: MIT
-compatibility: Antigravity (agy), Claude Code, OpenAI Codex
 ---
 
 # Exploratory Interview (Shareable Role-Aware HTML)
@@ -27,6 +20,7 @@ Turn ambiguity into structured, multi-stakeholder alignment using harness-agnost
 1. **Gather Minimal Context First**
    - Read `docs/wiki/index.md` and only the relevant ADRs/specs (do NOT read unrelated source files).
    - Identify 6–12 high-leverage, non-trivial decisions across relevant roles (`all`, `pm`, `tech-lead`, `design`, `devops-sec`, `qa`, `client`).
+   - Answers save in the browser and "Fill unanswered" never replaces a choice. Give each interview its own `id`, because saved answers are stored under it.
    - Every question must include: concrete option cards (marking `(Recommended)` first with trade-off rationale), optional research/context note, single vs. multi-select, and a free-text notes input.
 
 2. **Build the Canonical Harness-Agnostic HTML File**

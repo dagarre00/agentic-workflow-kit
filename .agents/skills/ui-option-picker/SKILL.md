@@ -1,13 +1,7 @@
 ---
 name: ui-option-picker
-description: >-
-  Generate self-contained, offline interactive HTML UI comparison boards showing
-  2-4 distinct live visual/layout variants with desktop/mobile preview,
-  mix-and-match controls, and structured decision export before writing UI code.
-  Use whenever creating new screens, redesigning layouts, or making visual UX
-  changes. Do not use for backend-only tasks or non-visual refactors.
+description: Build an offline HTML page of 2-4 live design options to choose from. Use before creating or redesigning a screen.
 license: MIT
-compatibility: Antigravity (agy), Claude Code, OpenAI Codex
 ---
 
 # UI Option Picker (Rich HTML Visual Review)
@@ -33,6 +27,7 @@ Eliminate guesswork and wasted frontend rewrites by letting humans click, resize
 
 3. **Save the Canonical Harness-Agnostic HTML Board**
    - Build from `resources/ui-picker-template.html` (100% self-contained zero-CDN inline CSS + JS).
+   - Write each variant in its own `<template data-variant="A">` block. Mockups may use normal `<script>` tags.
    - Include:
      - Variant cards (Side-by-Side view + Focused inspection view).
      - Viewport toggle (**Desktop / Tablet / Mobile 375px**).

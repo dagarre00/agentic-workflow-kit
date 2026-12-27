@@ -9,7 +9,7 @@ stale_after: 90d
 # Runbook: Deploy & Rollback
 
 ## Pre-Deploy Checklist
-- [ ] All required CI checks and `./scripts/wiki-lint.sh` pass on the PR.
+- [ ] All required CI checks and `node scripts/wiki-lint.mjs` pass on the PR.
 - [ ] Fresh-context adversarial review (`pr-reviewer`) returned `APPROVED_FOR_HUMAN`.
 - [ ] Human reviewed and squash-merged the PR into `main`.
 - [ ] Every new secret/env var is registered in [inventory.md](../inventory.md) and provisioned in the target vault.
@@ -23,4 +23,4 @@ stale_after: 90d
 ## Rollback Procedure
 1. Immediately re-point traffic to the previous healthy revision / image tag.
 2. Do NOT run destructive down-migrations blindly; verify backward compatibility first.
-3. Open an incident/fix branch via `./scripts/worktree.sh new fix/rollback-<slug>` and log root cause in [log.md](../../log.md).
+3. Open an incident/fix branch via `node scripts/worktree.mjs new fix/rollback-<slug>` and log root cause in [log.md](../../log.md).
