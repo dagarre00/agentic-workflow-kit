@@ -329,14 +329,15 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     git(folder, "commit", "-qm", "late fix");
     write(folder, "notes/draft.md", "x");
     write(folder, ".env", "A=1");
-    write(folder, "DEV.KEY", "secret-key");
+    write(folder, "dev.key", "secret-key");
+    write(folder, "out/DEV.KEY", "upper-secret-key");
     write(folder, ".env.local/secret.txt", "B=2");
     const res = wt(p.dir, ["cleanup", "feat/b"], MERGED);
     assert.equal(res.status, 1);
-    for (const lost of [/STOPPED: nothing was deleted/, /notes\/draft\.md/, /\.env/, /DEV\.KEY/, /\.env\.local\/secret\.txt/, /late fix/]) {
+    for (const lost of [/STOPPED: nothing was deleted/, /notes\/draft\.md/, /!! \.env/, /!! dev\.key/, /!! out\/DEV\.KEY/, /!! \.env\.local\/secret\.txt/, /late fix/]) {
       assert.match(res.stderr, lost);
     }
-    assert.ok(fs.existsSync(path.join(folder, "DEV.KEY")));
+    assert.ok(fs.existsSync(path.join(folder, "out/DEV.KEY")));
     assert.notEqual(git(p.dir, "branch", "--list", "feat/b"), "");
   });
   test("cleans up a worktree with large node_modules and .venv/*.pem without ENOBUFS or false blocks", () => {

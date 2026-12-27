@@ -404,8 +404,13 @@
     }
 
     function copyText(txt, label) {
-      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(() => $("status-msg").textContent = `Copied ${label}!`).catch(() => setTab("preview"));
-      else setTab("preview");
+      const fallback = () => {
+        setTab("preview");
+        $("pv-box").value = txt;
+        $("status-msg").textContent = `Clipboard restricted—copy ${label} from Export Preview above.`;
+      };
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(() => $("status-msg").textContent = `Copied ${label}!`).catch(fallback);
+      else fallback();
     }
 
     function downloadJson() {
