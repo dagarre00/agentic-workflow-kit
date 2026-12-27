@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Blocks pushes to main from this clone. Branch protection on GitHub is what enforces it for everyone.
+# Blocks pushes to the default branch from this clone. Branch protection on GitHub is what enforces it for everyone.
 set -euo pipefail
 
 [ "${ALLOW_MAIN_PUSH:-0}" = "1" ] && exit 0
 
+remote="${1:-origin}"
+default_ref="$(git symbolic-ref --short "refs/remotes/${remote}/HEAD" 2>/dev/null || git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+default_branch="${default_ref#*/}"
+
 while read -r _ _ remote_ref _; do
-  case "$remote_ref" in
-    refs/heads/main|refs/heads/master)
-      echo "ERROR [pre-push]: push a branch and open a pull request instead of pushing to ${remote_ref#refs/heads/}." >&2
-      echo "  A person setting up a new repository can use: ALLOW_MAIN_PUSH=1 git push ..." >&2
-      exit 1
-      ;;
-  esac
+  if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ] || { [ -n "$default_branch" ] && [ "$remote_ref" = "refs/heads/${default_branch}" ]; }; then
+    echo "ERROR [pre-push]: push a branch and open a pull request instead of pushing to ${remote_ref#refs/heads/}." >&2
+    echo "  A person setting up a new repository can use: ALLOW_MAIN_PUSH=1 git push ..." >&2
+    exit 1
+  fi
 done

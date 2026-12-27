@@ -16,6 +16,26 @@ function removeLink(at) {
   }
 }
 
+function excludeIfUntracked(root, rel) {
+  const tracked = spawnSync("git", ["ls-files", "--error-unmatch", rel], { cwd: root, windowsHide: true }).status === 0;
+  if (tracked) {
+    // On Windows, Git sees a tracked NTFS junction as modified unless skip-worktree is set.
+    if (process.platform === "win32") {
+      spawnSync("git", ["update-index", "--skip-worktree", rel], { cwd: root, windowsHide: true });
+    }
+    return;
+  }
+  const gitDir = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8", windowsHide: true });
+  if (gitDir.status !== 0) return;
+  const excludeFile = path.resolve(root, gitDir.stdout.trim(), "info", "exclude");
+  const cur = fs.existsSync(excludeFile) ? fs.readFileSync(excludeFile, "utf8") : "";
+  const escaped = rel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`^/?${escaped}/?$`, "m").test(cur)) {
+    fs.mkdirSync(path.dirname(excludeFile), { recursive: true });
+    fs.appendFileSync(excludeFile, `${cur && !cur.endsWith("\n") ? "\n" : ""}${rel}\n`);
+  }
+}
+
 /** Returns the names that couldn't be linked because the project has its own skill with that name. */
 export function linkSkills(root) {
   const shared = path.join(root, ".agents", "skills");
@@ -34,36 +54,26 @@ export function linkSkills(root) {
       const destStat = fs.lstatSync(dest, { throwIfNoEntry: false });
       if (!destStat) {
         link(src, dest);
+        excludeIfUntracked(root, `.claude/skills/${name}`);
       } else if (destStat.isSymbolicLink() && !fs.existsSync(dest)) {
         removeLink(dest);
         link(src, dest);
+        excludeIfUntracked(root, `.claude/skills/${name}`);
       } else if (fs.realpathSync(dest) !== fs.realpathSync(src)) {
         conflicts.push(name);
+      } else {
+        excludeIfUntracked(root, `.claude/skills/${name}`);
       }
     }
     return conflicts;
   }
   if (stat?.isSymbolicLink() && fs.existsSync(at)) {
-    return fs.realpathSync(at) === fs.realpathSync(shared) ? [] : [".claude/skills"];
+    if (fs.realpathSync(at) !== fs.realpathSync(shared)) return [".claude/skills"];
+    excludeIfUntracked(root, ".claude/skills");
+    return [];
   }
   if (stat) removeLink(at); // a broken link, junction, or the text file that Git for Windows leaves in place of a link
   link(shared, at);
-  if (process.platform === "win32") {
-    // Git sees a tracked junction as changed, or an untracked junction as duplicate skill files.
-    const tracked = spawnSync("git", ["ls-files", "--error-unmatch", ".claude/skills"], { cwd: root, windowsHide: true }).status === 0;
-    if (tracked) {
-      spawnSync("git", ["update-index", "--skip-worktree", ".claude/skills"], { cwd: root, windowsHide: true });
-    } else {
-      const gitDir = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8", windowsHide: true });
-      if (gitDir.status === 0) {
-        const excludeFile = path.resolve(root, gitDir.stdout.trim(), "info", "exclude");
-        const cur = fs.existsSync(excludeFile) ? fs.readFileSync(excludeFile, "utf8") : "";
-        if (!/^\/?\.claude\/skills\/?$/m.test(cur)) {
-          fs.mkdirSync(path.dirname(excludeFile), { recursive: true });
-          fs.appendFileSync(excludeFile, `${cur && !cur.endsWith("\n") ? "\n" : ""}.claude/skills\n`);
-        }
-      }
-    }
-  }
+  excludeIfUntracked(root, ".claude/skills");
   return [];
 }

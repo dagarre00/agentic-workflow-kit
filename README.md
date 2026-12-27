@@ -15,15 +15,15 @@ It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex*
 ## Set up
 
 ### New project
-Click **Use this template** on GitHub, clone the result, then run the setup below.
+Click **Use this template** on GitHub, clone the result, remove the `<!-- kit-only:start -->` block from `AGENTS.md` (and replace `README.md` with your own), then run the setup below.
 
-### Existing project
+### Existing project (or upgrading)
 From a clone of this kit:
 ```bash
 node scripts/install.mjs /path/to/project --dry-run   # shows what it would do
 node scripts/install.mjs /path/to/project
 ```
-It adds missing files and merges into `AGENTS.md`, `CLAUDE.md`, `.gitignore`, `.gitattributes` and the tools' settings. It never replaces a file you have, and lists any it left alone.
+It adds missing files, updates kit files you haven't edited, replaces the kit's own hook entries in place, and merges into `AGENTS.md`, `CLAUDE.md`, `.gitignore`, `.gitattributes` and the tools' settings. Customized files are left alone and listed. For reviewed secret-check false positives, add a comment containing `secret-guard: allow` on that line.
 
 ### In every clone
 ```bash

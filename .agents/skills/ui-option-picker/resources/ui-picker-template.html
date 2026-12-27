@@ -202,7 +202,7 @@
     const currentTheme = () => document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
     const state = {
-      picked: PICKER_CONFIG.variants[0]?.id || "",
+      picked: "",
       vp: "100%",
       focused: false,
       fmt: "md",
@@ -226,7 +226,7 @@
     function restore() {
       try {
         const saved = JSON.parse(localStorage.getItem(SAVE_KEY)) || {};
-        if (saved.picked && PICKER_CONFIG.variants.some(v => v.id === saved.picked)) state.picked = saved.picked;
+        if (saved.picked === "" || (saved.picked && PICKER_CONFIG.variants.some(v => v.id === saved.picked))) state.picked = saved.picked;
         if (saved.notesByVariant && typeof saved.notesByVariant === "object") state.notesByVariant = saved.notesByVariant;
         if (saved.mix && typeof saved.mix === "object") Object.assign(state.mix, saved.mix);
         if (typeof saved.finalNotes === "string") state.finalNotes = saved.finalNotes;
@@ -303,8 +303,8 @@
       }).join("");
 
       document.querySelectorAll("[data-pick]").forEach(b => b.addEventListener("click", () => {
-        state.picked = b.dataset.pick;
-        $("status").textContent = `Selected Option ${state.picked}.`;
+        state.picked = state.picked === b.dataset.pick ? "" : b.dataset.pick;
+        $("status").textContent = state.picked ? `Selected Option ${state.picked}.` : "Cleared selection.";
         save();
         showPicked();
       }));
@@ -322,8 +322,8 @@
         schema: "agentic-ui-decision/v1",
         review_id: PICKER_CONFIG.id,
         exported_at: new Date().toISOString(),
-        picked_id: state.picked,
-        picked_name: winner ? winner.name : state.picked,
+        picked_id: state.picked || null,
+        picked_name: winner ? winner.name : null,
         mix: { layout: $("mix-layout").value, style: $("mix-style").value, flow: $("mix-flow").value },
         variant_notes: state.notesByVariant,
         final_notes: $("final-notes").value.trim()
@@ -334,7 +334,7 @@
       const p = payload();
       const lines = [
         `# UI Decision Brief — ${PICKER_CONFIG.title}`,
-        `- **Picked Variant:** ${p.picked_name}`,
+        `- **Picked Variant:** ${p.picked_name || "*None selected*"}`,
         `- **Mix & Match:** Layout=${p.mix.layout}, Style=${p.mix.style}, Flow=${p.mix.flow}`
       ];
       Object.entries(p.variant_notes).forEach(([k, v]) => { if (v.trim()) lines.push(`- **Option ${k} Note:** ${v.trim()}`); });
@@ -383,7 +383,7 @@
       state.resetArmed = false;
       $("btn-reset").textContent = "Reset";
       $("btn-reset").className = "btn";
-      state.picked = PICKER_CONFIG.variants[0]?.id || "";
+      state.picked = "";
       state.notesByVariant = {};
       state.mix = { layout: "same", style: "same", flow: "same" };
       state.finalNotes = "";

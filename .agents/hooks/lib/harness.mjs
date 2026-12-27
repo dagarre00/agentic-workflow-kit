@@ -9,8 +9,12 @@ import { fileURLToPath } from "node:url";
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const KINDS = {
-  // Antigravity
+  // Antigravity (active and retired tool names)
   run_command: "shell",
+  manage_task: "shell",
+  read_file: "read",
+  write_file: "write",
+  edit_file: "write",
   view_file: "read",
   write_to_file: "write",
   replace_file_content: "write",
@@ -26,10 +30,10 @@ const KINDS = {
   apply_patch: "write",
 };
 
-const PATH_KEYS = ["AbsolutePath", "TargetFile", "file_path", "notebook_path", "path"];
+const PATH_KEYS = ["Path", "AbsolutePath", "TargetFile", "file_path", "notebook_path", "path"];
 const RANGE_KEYS = ["StartLine", "EndLine", "offset", "limit"];
 // Text being replaced. A secret there is on its way out, so removing one must stay possible.
-const OLD_TEXT_KEYS = new Set(["old_string", "TargetContent"]);
+const OLD_TEXT_KEYS = new Set(["old_string", "TargetContent", "Target"]);
 
 function textValues(value) {
   if (typeof value === "string") return [value];
@@ -55,7 +59,7 @@ export function readCall(payload) {
   return {
     harness: isAgy ? "antigravity" : "claude-codex",
     kind,
-    command: String(args.CommandLine ?? args.command ?? ""),
+    command: String(args.CommandLine ?? args.command ?? (name === "manage_task" ? args.Input : "") ?? ""),
     cwd: path.resolve(base, args.Cwd || "."),
     paths,
     content,
@@ -66,7 +70,7 @@ export function readCall(payload) {
 /** `reason` blocks the call. Without one, the harness applies its normal permission rules. */
 export function writeDecision(harness, reason) {
   if (harness === "antigravity") {
-    // "allow" means "no objection" to agy, which then applies the user's permission settings. An empty object would block.
+    // "allow" passes evaluation on to remaining hooks and normal permission settings (also the default if omitted).
     console.log(JSON.stringify(reason ? { decision: "deny", reason } : { decision: "allow" }));
   } else if (reason) {
     console.log(JSON.stringify({

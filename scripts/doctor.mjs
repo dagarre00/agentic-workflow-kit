@@ -35,6 +35,10 @@ const HARNESSES = [
     groups: (config) => Object.values(config).filter((h) => h.enabled !== false).flatMap((h) => h.PreToolUse ?? []),
     tools: {
       run_command: { CommandLine: "git push origin main", Cwd: root },
+      manage_task: { Action: "send_input", TaskId: "doctor", Input: "git push origin main" },
+      read_file: { Path: inRoot(".env") },
+      write_file: { Path: inRoot(".env"), Content: "A=1" },
+      edit_file: { Path: inRoot(".env"), Target: "A=0", Replacement: "A=1" },
       view_file: { AbsolutePath: inRoot(".env") },
       write_to_file: { TargetFile: inRoot(".env"), CodeContent: "A=1" },
       replace_file_content: { TargetFile: inRoot(".env"), ReplacementContent: "A=1" },
@@ -182,9 +186,20 @@ if (hooksPath && hooksPath !== ".githooks") {
 }
 
 console.log("Shared files");
-const agents = fs.existsSync(inRoot("AGENTS.md")) ? fs.readFileSync(inRoot("AGENTS.md"), "utf8") : "";
+const agentsPath = inRoot("AGENTS.md");
+const claudePath = inRoot("CLAUDE.md");
+const agents = fs.existsSync(agentsPath) ? fs.readFileSync(agentsPath, "utf8") : "";
 check(agents.includes("node scripts/run-quiet.mjs"), "AGENTS.md has the kit's instructions");
-check(fs.existsSync(inRoot("CLAUDE.md")) && /^@AGENTS\.md$/m.test(fs.readFileSync(inRoot("CLAUDE.md"), "utf8")), "CLAUDE.md loads AGENTS.md");
+const originUrl = run("git", ["remote", "get-url", "origin"]).stdout.trim();
+const isKitRepo = originUrl ? /[/:]agentic-workflow-kit(?:\.git)?\/?$/i.test(originUrl) : path.basename(root).toLowerCase() === "agentic-workflow-kit";
+if (!isKitRepo && agents.includes("<!-- kit-only:start -->")) {
+  console.log("  [WARN] AGENTS.md still has the template-only block (<!-- kit-only:start -->). Remove it and replace README.md with your project's own.");
+}
+const claudeLoadsAgents =
+  fs.existsSync(claudePath) &&
+  (/^@AGENTS\.md$/m.test(fs.readFileSync(claudePath, "utf8")) ||
+    (fs.existsSync(agentsPath) && fs.realpathSync(claudePath) === fs.realpathSync(agentsPath)));
+check(claudeLoadsAgents, "CLAUDE.md loads AGENTS.md");
 const skillsDir = inRoot(".agents", "skills");
 const skills = fs.existsSync(skillsDir)
   ? fs.readdirSync(skillsDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)

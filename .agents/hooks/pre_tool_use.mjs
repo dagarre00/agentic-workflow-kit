@@ -27,10 +27,12 @@ function isGitIgnored(file, cwd) {
 
 function checkRead({ paths, bounded, cwd }) {
   for (const file of paths) {
-    if (isSecretFile(file)) return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment/inventory.md.`;
-    if (bounded) continue;
     const full = "/" + file.replace(/\\/g, "/");
     const name = path.posix.basename(full);
+    if (isSecretFile(file) || (name.toLowerCase() === ".npmrc" && isGitIgnored(file, cwd))) {
+      return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment/inventory.md.`;
+    }
+    if (bounded) continue;
     const noisy =
       NOISY_FILES.has(name) || /\.min\.(js|css)$/.test(name) || ALWAYS_NOISY.test(full) ||
       (NOISY_IF_IGNORED.test(full) && isGitIgnored(file, cwd));
