@@ -1,0 +1,29 @@
+{
+  "description": "Shared agentic workflow guardrails (Git/Secret/Context hygiene + RTK) and context watchdog.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Write|Edit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/pre_tool_use.py\"",
+            "timeout": 10,
+            "statusMessage": "Running workflow guardrails & RTK rewrite"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/context_watchdog.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

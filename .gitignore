@@ -1,0 +1,25 @@
+# Ephemeral agent logs & scratch
+.tmp/
+.worktrees/
+
+# Secrets & local env (NEVER commit values)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local harness overrides
+.claude/settings.local.json
+CLAUDE.local.md
+.codex/config.local.toml
+
+# Dependencies & build output
+node_modules/
+.venv/
+__pycache__/
+dist/
+build/
+.next/
+target/
+.DS_Store

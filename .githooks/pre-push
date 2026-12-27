@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Layer 2 Defense-in-Depth (essential for GitHub Free private repos without server-side Rulesets)
+# Blocks direct pushes and force pushes to main/master unless explicitly overridden by a human.
+
+if [ "${ALLOW_MAIN_PUSH:-0}" = "1" ]; then
+  exit 0
+fi
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "ERROR [pre-push]: Direct push to protected branch '$remote_ref' is blocked." >&2
+      echo "  Workflow policy: push a short-lived task branch and open a PR for human merge." >&2
+      echo "  (Human bootstrap override: ALLOW_MAIN_PUSH=1 git push ...)" >&2
+      exit 1
+      ;;
+  esac
+done

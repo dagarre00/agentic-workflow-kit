@@ -1,0 +1,36 @@
+name: Workflow Guardrails
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+jobs:
+  workflow-guardrails:
+    name: workflow-guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (preserve symlinks)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify SSoT, Hooks, Skills & Wiki Lint
+        run: |
+          chmod +x scripts/*.sh .agents/hooks/*.py .githooks/*
+          ./scripts/doctor.sh
+
+      - name: Scan Diff for Secret Leaks
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            DIFF="$(git diff origin/${{ github.base_ref }}...HEAD -U0 -- . ':!*.lock' ':!package-lock.json' | grep '^+' | grep -v '^+++' || true)"
+          else
+            DIFF="$(git show --format= -U0 HEAD -- . ':!*.lock' ':!package-lock.json' | grep '^+' | grep -v '^+++' || true)"
+          fi
+          REGEX='(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)'
+          if printf '%s\n' "$DIFF" | grep -Eq "$REGEX"; then
+            echo "::error::Potential secret token detected in commit diff!"
+            exit 1
+          fi
+          echo "[PASS] No high-confidence secret patterns found in diff."

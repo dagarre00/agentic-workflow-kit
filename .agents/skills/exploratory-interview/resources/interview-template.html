@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exploratory Interview — Template</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --surface-2: #f1f3f7;
+      --border: #d9dde6;
+      --text: #141821;
+      --muted: #566074;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --selected-bg: #eff5ff;
+      --ok: #15803d;
+      --warn: #b45309;
+      --radius: 10px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0e1117;
+        --surface: #161b22;
+        --surface-2: #1f2631;
+        --border: #303949;
+        --text: #e6edf3;
+        --muted: #93a0b4;
+        --primary: #58a6ff;
+        --primary-fg: #0b111b;
+        --selected-bg: #17263d;
+        --ok: #3fb950;
+        --warn: #f0b429;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0e1117;
+      --surface: #161b22;
+      --surface-2: #1f2631;
+      --border: #303949;
+      --text: #e6edf3;
+      --muted: #93a0b4;
+      --primary: #58a6ff;
+      --primary-fg: #0b111b;
+      --selected-bg: #17263d;
+      --ok: #3fb950;
+      --warn: #f0b429;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--font); font-size: 14px; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 20px 16px 96px; display: flex; flex-direction: column; gap: 16px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .between { justify-content: space-between; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+    h1 { margin: 4px 0; font-size: 20px; }
+    h2 { margin: 0; font-size: 15px; }
+    h3 { margin: 4px 0 0; font-size: 15px; font-weight: 600; }
+    p { margin: 0; }
+    .muted { color: var(--muted); font-size: 12.5px; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
+    .badge-ok { color: var(--ok); font-weight: 600; }
+    .badge-warn { color: var(--warn); font-weight: 600; }
+    .btn { padding: 7px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; }
+    .btn:hover { filter: brightness(0.97); }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    input[type="text"], select, textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }
+    textarea { font-family: var(--mono); font-size: 12px; }
+    .opt { text-align: left; width: 100%; padding: 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; display: flex; gap: 10px; align-items: flex-start; }
+    .opt.selected { border-color: var(--primary); background: var(--selected-bg); }
+    .dot { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--muted); flex-shrink: 0; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+    .opt.multi .dot { border-radius: 4px; }
+    .opt.selected .dot { border-color: var(--primary); background: var(--primary); color: var(--primary-fg); }
+    .progress-track { width: 150px; height: 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--primary); width: 0%; transition: width 200ms ease; }
+    .research-box { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+    .sticky-bar { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--border); padding: 10px 16px; z-index: 10; }
+    .sticky-inner { max-width: 960px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .hidden { display: none !important; }
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="card stack">
+      <div class="row between">
+        <div>
+          <div class="row" style="gap:6px;">
+            <span class="badge" id="meta-badge">Exploratory Interview</span>
+            <span class="badge">100% Offline · Single-File HTML</span>
+          </div>
+          <h1 id="page-title">Project Exploratory Interview</h1>
+          <p class="muted" id="page-subtitle">Answer from your role perspective, then copy Markdown back to your agent or export JSON to merge with teammates.</p>
+        </div>
+        <div class="row">
+          <button class="btn" id="btn-theme" type="button">Toggle Theme</button>
+          <button class="btn" id="btn-rec" type="button">Fill Recommended</button>
+          <button class="btn" id="btn-reset" type="button">Reset</button>
+        </div>
+      </div>
+
+      <div class="grid-2" style="padding-top:10px; border-top:1px solid var(--border);">
+        <div>
+          <label class="muted" for="r-name">Name / Handle</label>
+          <input id="r-name" type="text" placeholder="e.g., Jordan" />
+        </div>
+        <div>
+          <label class="muted" for="r-role">Answering As Role</label>
+          <select id="r-role"></select>
+        </div>
+      </div>
+
+      <div class="row between" style="padding-top:10px; border-top:1px solid var(--border);">
+        <div class="row">
+          <button class="btn btn-primary" data-tab="interview" type="button">Questions</button>
+          <button class="btn" data-tab="merge" type="button">Team Merge Lab</button>
+          <button class="btn" data-tab="preview" type="button">Export Preview</button>
+          <label class="muted row" style="gap:6px; cursor:pointer;">
+            <input id="r-filter" type="checkbox" /> Filter to my role
+          </label>
+        </div>
+        <div class="row">
+          <div class="progress-track"><div class="progress-fill" id="prog-fill"></div></div>
+          <span class="muted" id="prog-text" style="font-family:var(--mono);">0 / 0</span>
+        </div>
+      </div>
+    </header>
+
+    <main id="tab-interview" class="stack"></main>
+
+    <section id="tab-merge" class="card stack hidden">
+      <div class="row between">
+        <div>
+          <h2>Team Response Merger &amp; Conflict Detector</h2>
+          <p class="muted">Import exported teammate <code>.json</code> files to compare positions and surface cross-role conflicts before compiling into <code>docs/wiki/</code>.</p>
+        </div>
+        <div class="row">
+          <label class="btn btn-primary">Import JSONs <input id="file-merge" type="file" accept=".json" multiple class="hidden" /></label>
+          <button class="btn" id="btn-clear-merge" type="button">Clear</button>
+        </div>
+      </div>
+      <div id="merge-list" class="stack"></div>
+    </section>
+
+    <section id="tab-preview" class="card stack hidden">
+      <div class="row between">
+        <h2>Export Payload Preview</h2>
+        <div class="row">
+          <button class="btn btn-primary" id="pv-md" type="button">Markdown</button>
+          <button class="btn" id="pv-json" type="button">JSON</button>
+        </div>
+      </div>
+      <textarea id="pv-box" rows="16" readonly></textarea>
+      <div class="row">
+        <button class="btn btn-primary" id="btn-copy-pv" type="button">Copy Preview</button>
+        <button class="btn" id="btn-dl-json-2" type="button">Download .json</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="sticky-bar">
+    <div class="sticky-inner">
+      <span class="muted" id="status-msg">Ready. Select options or fill recommended defaults.</span>
+      <div class="row">
+        <button class="btn" id="btn-dl-json" type="button">Export JSON</button>
+        <button class="btn btn-primary" id="btn-copy-md" type="button">Copy Markdown for Agent</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // === AGENT-CONFIGURABLE INTERVIEW SPEC (Replace this object per interview) ===
+    const INTERVIEW_CONFIG = {
+      id: "project-discovery-template",
+      title: "Project Exploratory Interview (Template)",
+      subtitle: "Customize INTERVIEW_CONFIG with your project's roles, sections, and decision cards.",
+      roles: [
+        { id: "all", label: "All Roles (Solo / Architect)" },
+        { id: "pm", label: "Product / Founder" },
+        { id: "tech-lead", label: "Tech Lead / Engineering" },
+        { id: "design", label: "Designer / UX" },
+        { id: "devops-sec", label: "DevOps & Security" },
+        { id: "qa", label: "QA / Operations" },
+        { id: "client", label: "Client / Stakeholder" }
+      ],
+      questions: [
+        {
+          id: "Q1",
+          section: "Product Scope",
+          title: "What is the primary goal of this initial release?",
+          type: "single",
+          roles: ["pm", "client", "tech-lead"],
+          context: "Clarifies whether to optimize for speed-to-validation (MVP) or hardened production architecture from day one.",
+          options: [
+            { id: "mvp", recommended: true, label: "Lean MVP — Validate core user loop fast", detail: "Minimal surface area, zero speculative abstractions, fast feedback." },
+            { id: "v1-prod", label: "Production v1 — Hardened multi-tenant release", detail: "Full authz, observability, backup/rollback runbooks upfront." }
+          ],
+          notePlaceholder: "Target launch date, must-have workflows, or out-of-scope constraints..."
+        }
+      ]
+    };
+
+    const state = { name: "", role: "all", filter: false, tab: "interview", fmt: "md", answers: {}, notes: {}, openCtx: {}, imports: [] };
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+
+    function initHeader() {
+      $("page-title").textContent = INTERVIEW_CONFIG.title;
+      $("page-subtitle").textContent = INTERVIEW_CONFIG.subtitle;
+      $("meta-badge").textContent = INTERVIEW_CONFIG.id;
+      $("r-role").innerHTML = INTERVIEW_CONFIG.roles.map(r => `<option value="${esc(r.id)}">${esc(r.label)}</option>`).join("");
+    }
+
+    function visibleQs() {
+      if (!state.filter || state.role === "all") return INTERVIEW_CONFIG.questions;
+      return INTERVIEW_CONFIG.questions.filter(q => q.roles.includes("all") || q.roles.includes(state.role));
+    }
+
+    function isDone(q) {
+      const v = state.answers[q.id];
+      return q.type === "multi" ? Array.isArray(v) && v.length > 0 : Boolean(v);
+    }
+
+    function buildPayload() {
+      const responses = {};
+      INTERVIEW_CONFIG.questions.forEach(q => {
+        const raw = state.answers[q.id];
+        const ids = q.type === "multi" ? (Array.isArray(raw) ? raw : []) : (raw ? [raw] : []);
+        const labels = ids.map(id => (q.options.find(o => o.id === id) || {}).label || id);
+        responses[q.id] = { question: q.title, type: q.type, selected_ids: ids, selected_labels: labels, note: (state.notes[q.id] || "").trim() };
+      });
+      const roleObj = INTERVIEW_CONFIG.roles.find(r => r.id === state.role) || { label: state.role };
+      return {
+        schema: "agentic-exploratory-interview/v1",
+        interview_id: INTERVIEW_CONFIG.id,
+        exported_at: new Date().toISOString(),
+        respondent: { name: state.name.trim() || "Anonymous", role: state.role, role_label: roleObj.label },
+        responses
+      };
+    }
+
+    function buildMarkdown() {
+      const p = buildPayload();
+      const out = [`# ${INTERVIEW_CONFIG.title} — Decisions`, `- **Respondent:** ${p.respondent.name} (${p.respondent.role_label})`, `- **Date:** ${p.exported_at.slice(0, 10)}`, ""];
+      INTERVIEW_CONFIG.questions.forEach(q => {
+        const r = p.responses[q.id];
+        out.push(`### ${q.id}. ${q.title}`);
+        if (!r.selected_labels.length) out.push(`- *Unanswered*`);
+        else if (q.type === "multi") r.selected_labels.forEach(l => out.push(`- [x] ${l}`));
+        else out.push(`- **Selected:** ${r.selected_labels[0]}`);
+        if (r.note) out.push(`- **Notes:** ${r.note}`);
+        out.push("");
+      });
+      return out.join("\n").trim();
+    }
+
+    function render() {
+      const qs = visibleQs();
+      const done = qs.filter(isDone).length;
+      $("prog-fill").style.width = qs.length ? `${Math.round((done / qs.length) * 100)}%` : "0%";
+      $("prog-text").textContent = `${done} / ${qs.length}`;
+
+      $("tab-interview").innerHTML = qs.map(q => {
+        const cur = state.answers[q.id];
+        const opts = q.options.map(o => {
+          const sel = q.type === "multi" ? (Array.isArray(cur) && cur.includes(o.id)) : cur === o.id;
+          return `<button type="button" class="opt ${q.type === "multi" ? "multi" : ""} ${sel ? "selected" : ""}" data-q="${esc(q.id)}" data-o="${esc(o.id)}">
+            <span class="dot">${sel ? "✓" : ""}</span>
+            <div><strong>${esc(o.label)}</strong>${o.recommended ? ' <span class="badge badge-ok">Recommended</span>' : ""}<p class="muted">${esc(o.detail || "")}</p></div>
+          </button>`;
+        }).join("");
+        return `<article class="card stack">
+          <div class="row between">
+            <div>
+              <div class="row" style="gap:6px;">
+                <span class="badge ${isDone(q) ? "badge-ok" : ""}" style="font-family:var(--mono);">${esc(q.id)}</span>
+                <span class="badge">${esc(q.section || "General")}</span>
+                ${q.roles.map(r => `<span class="badge">${esc(r)}</span>`).join("")}
+              </div>
+              <h3>${esc(q.title)}</h3>
+            </div>
+            ${q.context ? `<button type="button" class="btn" data-ctx="${esc(q.id)}">${state.openCtx[q.id] ? "Hide Context" : "Context"}</button>` : ""}
+          </div>
+          ${q.context && state.openCtx[q.id] ? `<div class="research-box">${esc(q.context)}</div>` : ""}
+          <div class="grid-2">${opts}</div>
+          <input type="text" data-note="${esc(q.id)}" value="${esc(state.notes[q.id] || "")}" placeholder="${esc(q.notePlaceholder || "Additional notes or constraints...")}" />
+        </article>`;
+      }).join("");
+
+      document.querySelectorAll("[data-q]").forEach(b => b.addEventListener("click", () => {
+        const q = INTERVIEW_CONFIG.questions.find(x => x.id === b.dataset.q);
+        if (q.type === "single") state.answers[q.id] = b.dataset.o;
+        else {
+          const arr = Array.isArray(state.answers[q.id]) ? [...state.answers[q.id]] : [];
+          const i = arr.indexOf(b.dataset.o);
+          if (i >= 0) arr.splice(i, 1); else arr.push(b.dataset.o);
+          state.answers[q.id] = arr;
+        }
+        render();
+      }));
+      document.querySelectorAll("[data-ctx]").forEach(b => b.addEventListener("click", () => { state.openCtx[b.dataset.ctx] = !state.openCtx[b.dataset.ctx]; render(); }));
+      document.querySelectorAll("[data-note]").forEach(inp => inp.addEventListener("input", e => { state.notes[inp.dataset.note] = e.target.value; }));
+
+      renderPreview();
+      renderMerge();
+    }
+
+    function renderPreview() {
+      $("pv-box").value = state.fmt === "md" ? buildMarkdown() : JSON.stringify(buildPayload(), null, 2);
+      $("pv-md").className = state.fmt === "md" ? "btn btn-primary" : "btn";
+      $("pv-json").className = state.fmt === "json" ? "btn btn-primary" : "btn";
+    }
+
+    function renderMerge() {
+      const sets = [buildPayload(), ...state.imports];
+      if (!state.imports.length) {
+        $("merge-list").innerHTML = `<p class="muted">No teammate JSON files imported yet.</p>`;
+        return;
+      }
+      $("merge-list").innerHTML = INTERVIEW_CONFIG.questions.map(q => {
+        const entries = sets.map(s => ({ who: `${s.respondent.name} (${s.respondent.role_label})`, r: s.responses?.[q.id] })).filter(e => e.r && e.r.selected_ids?.length);
+        if (!entries.length) return "";
+        let badge = `<span class="badge">Union (${entries.length})</span>`;
+        if (q.type === "single") {
+          const uniq = new Set(entries.map(e => e.r.selected_ids[0]));
+          badge = uniq.size === 1 ? `<span class="badge badge-ok">Consensus</span>` : `<span class="badge badge-warn">Conflict (${uniq.size})</span>`;
+        }
+        return `<div class="research-box stack">
+          <div class="row between"><strong>${esc(q.id)}. ${esc(q.title)}</strong>${badge}</div>
+          ${entries.map(e => `<div><strong>${esc(e.who)}:</strong> ${esc(e.r.selected_labels.join(" · "))}${e.r.note ? ` — <em>"${esc(e.r.note)}"</em>` : ""}</div>`).join("")}
+        </div>`;
+      }).join("");
+    }
+
+    function setTab(t) {
+      state.tab = t;
+      ["interview", "merge", "preview"].forEach(k => $(`tab-${k}`).classList.toggle("hidden", k !== t));
+      document.querySelectorAll("[data-tab]").forEach(b => b.className = b.dataset.tab === t ? "btn btn-primary" : "btn");
+      render();
+    }
+
+    function copyText(txt, label) {
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(() => $("status-msg").textContent = `Copied ${label}!`).catch(() => setTab("preview"));
+      else setTab("preview");
+    }
+
+    function downloadJson() {
+      const p = buildPayload();
+      const slug = (p.respondent.name || "anon").toLowerCase().replace(/[^a-z0-9]+/g, "-") || "anon";
+      const blob = new Blob([JSON.stringify(p, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${INTERVIEW_CONFIG.id}-${p.respondent.role}-${slug}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      $("status-msg").textContent = `Downloaded ${a.download}`;
+    }
+
+    initHeader();
+    $("r-name").addEventListener("input", e => state.name = e.target.value);
+    $("r-role").addEventListener("change", e => { state.role = e.target.value; render(); });
+    $("r-filter").addEventListener("change", e => { state.filter = e.target.checked; render(); });
+    document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
+    $("btn-rec").addEventListener("click", () => {
+      INTERVIEW_CONFIG.questions.forEach(q => {
+        const recs = q.options.filter(o => o.recommended).map(o => o.id);
+        state.answers[q.id] = q.type === "multi" ? recs : (recs[0] || "");
+      });
+      render();
+      $("status-msg").textContent = "Applied recommended defaults.";
+    });
+    $("btn-reset").addEventListener("click", () => { state.answers = {}; state.notes = {}; render(); });
+    $("btn-theme").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+    });
+    $("btn-copy-md").addEventListener("click", () => copyText(buildMarkdown(), "Markdown"));
+    $("btn-dl-json").addEventListener("click", downloadJson);
+    $("btn-dl-json-2").addEventListener("click", downloadJson);
+    $("pv-md").addEventListener("click", () => { state.fmt = "md"; renderPreview(); });
+    $("pv-json").addEventListener("click", () => { state.fmt = "json"; renderPreview(); });
+    $("btn-copy-pv").addEventListener("click", () => copyText($("pv-box").value, state.fmt.toUpperCase()));
+    $("btn-clear-merge").addEventListener("click", () => { state.imports = []; renderMerge(); });
+    $("file-merge").addEventListener("change", async e => {
+      for (const f of Array.from(e.target.files || [])) {
+        try { const parsed = JSON.parse(await f.text()); if (parsed?.responses) state.imports.push(parsed); } catch {}
+      }
+      renderMerge();
+    });
+    render();
+  </script>
+</body>
+</html>

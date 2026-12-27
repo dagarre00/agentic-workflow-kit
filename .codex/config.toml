@@ -1,0 +1,9 @@
+# OpenAI Codex project-local configuration (applies when repo is marked trusted).
+# Canonical instructions live in AGENTS.md; canonical skills live in .agents/skills/.
+# Lifecycle hooks live in .codex/hooks.json (do NOT duplicate [hooks] here).
+
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+
+[features]
+hooks = true
