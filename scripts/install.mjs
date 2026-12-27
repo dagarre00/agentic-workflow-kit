@@ -79,12 +79,29 @@ function addLines(theirs, ours) {
   return missing.length ? append(theirs, `# agentic-workflow-kit\n${missing.join("\n")}`) : theirs;
 }
 
-const stripKitOnly = (text) => `${text.replace(/\n?<!-- kit-only:start -->[\s\S]*?<!-- kit-only:end -->\n?/g, "\n").trimEnd()}\n`;
+const normalizeEol = (text) => text.replace(/\r\n/g, "\n");
+const stripKitOnly = (text) => `${normalizeEol(text).replace(/\n?<!-- kit-only:start -->[\s\S]*?<!-- kit-only:end -->\n?/g, "\n").trimEnd()}\n`;
+
+function mergeGitignore(theirs) {
+  const have = new Set(theirs.split(/\r?\n/).map((l) => l.trim()));
+  const missing = KIT_GITIGNORE
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#") && !have.has(l));
+  // If .env.* is newly added after an existing !.env.example, re-emit !.env.example after it so Git still tracks .env.example.
+  if (missing.includes(".env.*") && !missing.includes("!.env.example")) {
+    missing.splice(missing.indexOf(".env.*") + 1, 0, "!.env.example");
+  }
+  return missing.length ? append(theirs, `# agentic-workflow-kit\n${missing.join("\n")}`) : theirs;
+}
 
 const MERGERS = {
-  "AGENTS.md": (theirs, ours) => (theirs.includes(START) ? theirs : append(theirs, `${START}\n${stripKitOnly(ours).trim()}\n${END}`)),
+  "AGENTS.md": (theirs, ours) =>
+    theirs.includes(START) || theirs.includes("node scripts/run-quiet.mjs")
+      ? theirs
+      : append(theirs, `${START}\n${stripKitOnly(ours).trim()}\n${END}`),
   "CLAUDE.md": (theirs) => (/^@AGENTS\.md$/m.test(theirs) ? theirs : append(theirs, "@AGENTS.md")),
-  ".gitignore": (theirs) => addLines(theirs, KIT_GITIGNORE),
+  ".gitignore": mergeGitignore,
   ".gitattributes": addLines,
   ".claude/settings.json": json,
   ".agents/hooks.json": json,
@@ -103,7 +120,7 @@ for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && 
       else fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
     }
     done.added.push(rel);
-  } else if (rel === "AGENTS.md" ? stripKitOnly(read(from)) === read(to) : fs.readFileSync(from).equals(fs.readFileSync(to))) {
+  } else if (rel === "AGENTS.md" ? stripKitOnly(read(from)) === normalizeEol(read(to)) : fs.readFileSync(from).equals(fs.readFileSync(to))) {
     done.unchanged.push(rel);
   } else if (MERGERS[rel]) {
     try {

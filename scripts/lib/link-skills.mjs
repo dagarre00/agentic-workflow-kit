@@ -8,6 +8,14 @@ function link(target, at) {
   else fs.symlinkSync(path.relative(path.dirname(at), target), at);
 }
 
+function removeLink(at) {
+  try {
+    fs.unlinkSync(at);
+  } catch {
+    fs.rmdirSync(at); // Windows NTFS directory junctions cannot be removed with unlinkSync
+  }
+}
+
 /** Returns the names that couldn't be linked because the project has its own skill with that name. */
 export function linkSkills(root) {
   const shared = path.join(root, ".agents", "skills");
@@ -27,7 +35,7 @@ export function linkSkills(root) {
       if (!destStat) {
         link(src, dest);
       } else if (destStat.isSymbolicLink() && !fs.existsSync(dest)) {
-        fs.unlinkSync(dest);
+        removeLink(dest);
         link(src, dest);
       } else if (fs.realpathSync(dest) !== fs.realpathSync(src)) {
         conflicts.push(name);
@@ -38,7 +46,7 @@ export function linkSkills(root) {
   if (stat?.isSymbolicLink() && fs.existsSync(at)) {
     return fs.realpathSync(at) === fs.realpathSync(shared) ? [] : [".claude/skills"];
   }
-  if (stat) fs.unlinkSync(at); // a broken link, or the text file that Git for Windows leaves in place of a link
+  if (stat) removeLink(at); // a broken link, junction, or the text file that Git for Windows leaves in place of a link
   link(shared, at);
   if (process.platform === "win32") {
     // Git sees a tracked junction as changed, or an untracked junction as duplicate skill files.

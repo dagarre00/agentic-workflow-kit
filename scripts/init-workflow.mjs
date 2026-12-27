@@ -49,7 +49,9 @@ function linkGlobally() {
         console.log(`[skipped] ${dest} is your own folder.`);
         continue;
       }
-      if (stat) fs.unlinkSync(dest);
+      if (stat) {
+        try { fs.unlinkSync(dest); } catch { fs.rmdirSync(dest); }
+      }
       fs.symlinkSync(source, dest, "junction");
     }
     console.log(`[ok] Skills linked into ${target}`);

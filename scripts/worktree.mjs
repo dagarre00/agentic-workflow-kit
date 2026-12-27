@@ -73,16 +73,21 @@ function readRegularFile(file) {
   }
 }
 
+const IGNORED_NOISE_DIRS = ["node_modules", ".venv", "venv", "dist", "build", ".next", "target"];
+
 /** Files in the worktree that exist nowhere else (tracked/untracked changes plus ignored secret files). */
 function unsavedFiles(dir) {
   const dirty = lines(git(["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"], dir));
-  // Query ignored secret files directly instead of `--ignored`, which walks all of node_modules/.
+  // Query ignored secret files directly while excluding dependency/build trees (e.g. .venv certifi/*.pem, node_modules fixtures).
+  const excludes = IGNORED_NOISE_DIRS.map((d) => `:(exclude,glob)**/${d}/**`);
   const ignoredSecrets = lines(
     git(
       [
         "-c", "core.quotePath=false", "ls-files", "--others", "--ignored", "--exclude-standard",
-        "--", ":(glob)**/.env", ":(glob)**/.env.*", ":(glob)**/.env/**", ":(glob)**/.env.*/**",
-        ":(glob)**/*.pem", ":(glob)**/*.key",
+        "--",
+        ":(glob,icase)**/.env", ":(glob,icase)**/.env.*", ":(glob,icase)**/.env/**", ":(glob,icase)**/.env.*/**",
+        ":(glob,icase)**/*.pem", ":(glob,icase)**/*.key",
+        ...excludes,
       ],
       dir
     )

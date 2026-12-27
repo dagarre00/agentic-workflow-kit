@@ -103,7 +103,7 @@ function checkGit(words, state) {
     }
   }
   const [sub, ...args] = words.slice(i);
-  if ((sub === "commit" || sub === "push") && (args.includes("--no-verify") || (sub === "commit" && args.includes("-n")))) {
+  if ((sub === "commit" || sub === "push") && hasFlag(args, sub === "commit" ? "n" : null, "--no-verify")) {
     return "Git guard: --no-verify skips the secret check. Fix what the hook reported, or ask the user.";
   }
   const branch = () => state.branches.get(dir) ?? git(["symbolic-ref", "--short", "HEAD"], dir) ?? "";
@@ -114,6 +114,7 @@ function checkGit(words, state) {
     case "switch": {
       if (args.includes("--")) return null;
       const createAt = args.findIndex((a) => ["-b", "-B", "-c", "-C", "--create", "--orphan"].includes(a));
+      const tracks = hasFlag(args, "t", "--track");
       let name;
       if (createAt >= 0) {
         name = args[createAt + 1];
@@ -121,10 +122,12 @@ function checkGit(words, state) {
         name = git(["rev-parse", "--abbrev-ref", "@{-1}"], dir);
       } else {
         const target = positionals(args)[0];
-        name = hasFlag(args, "t", "--track") && target?.includes("/") ? target.split("/").slice(1).join("/") : target;
+        name = tracks && target?.includes("/") ? target.split("/").slice(1).join("/") : target;
       }
       const isBranch =
         createAt >= 0 ||
+        sub === "switch" ||
+        tracks ||
         args.includes("-") ||
         PROTECTED.has(name) ||
         (name && git(["show-ref", "--verify", `refs/heads/${name}`], dir) !== null);

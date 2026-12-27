@@ -68,8 +68,8 @@ describe("agent guard", () => {
     "git push -f origin feat/x", "git push origin +feat/x", "git -c a=b push origin main", "(git push origin main)", "true | git push origin main",
     'bash -c "git push origin main"', "if true; then git push origin main; fi", "C:\\Git\\git.exe push origin main",
     'echo "foo\\\\" && git push origin main', "echo `git push origin main`",
-    "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x", `git -C${onMain} commit -m x`,
-    "git checkout main && git commit -m x", "git commit --no-verify -m x", "git reset --hard HEAD~1",
+    "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x", "git --config-env=core.hooksPath=X commit -m x", `git -C${onMain} commit -m x`,
+    "git checkout main && git commit -m x", "git checkout -t origin/main && git commit -m x", "git commit --no-verify -m x", "git commit -nm x", "git commit -anm x", "git reset --hard HEAD~1",
     "gh pr merge 4", "gh -R o/r pr merge 4 --squash", "gh pr -R o/r merge 4 --squash", "gh api -X PUT repos/o/r/pulls/4/merge",
     "ALLOW_AGENT_MERGE=1 gh pr merge 4",
     "git branch -D old", "git branch --delete --force old", "git worktree remove --force x", "rm -rf ./.git", "Remove-Item -Recurse .git",
@@ -79,6 +79,7 @@ describe("agent guard", () => {
   const ALLOWED_ON_BRANCH = [
     "git status", "git commit -m 'never run git push origin main'", "git push -u origin HEAD", "git push --force-with-lease", "git push origin feat/main",
     "git push --repo=origin feat/x",
+    "echo 'http://localhost:3000?email=alice@example.com'", "echo 'ws://localhost:8080#user@domain.com'",
     "cat > notes.md <<'E'\ngit push origin main\nE", "rg '\\.env' src", "cat .env.example", "rm -rf node_modules", "gh pr create --fill",
   ];
   const BLOCKED_ON_MAIN = [
@@ -86,6 +87,7 @@ describe("agent guard", () => {
   ];
   const ALLOWED_ON_MAIN = [
     "git merge --ff-only origin/main", "git merge-base a b", "git log --grep merge", "git switch -c feat/new && git commit -m x",
+    "git switch -t origin/feat/new && git commit -m x",
     'cd .worktrees/feat-w && git commit -m "feat: x"', "git -C .worktrees/feat-w commit -m x", "cd .worktrees/feat-w && git push -u origin HEAD",
   ];
 
@@ -281,7 +283,7 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     const origin = `${dir}.git`;
     git(temp, "clone", "-q", "--bare", dir, origin);
     git(dir, "remote", "add", "origin", origin);
-    write(dir, ".gitignore", ".env\n.env.*\n*.key\n*.pem\nnode_modules/\nout/\n.worktrees/\n");
+    write(dir, ".gitignore", ".env\n.env.*\n*.key\n*.pem\nnode_modules/\n.venv/\nout/\n.worktrees/\n");
     fs.cpSync(path.join(kit, ".agents", "skills"), path.join(dir, ".agents", "skills"), { recursive: true });
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "setup");
@@ -327,22 +329,24 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     git(folder, "commit", "-qm", "late fix");
     write(folder, "notes/draft.md", "x");
     write(folder, ".env", "A=1");
-    write(folder, "dev.key", "secret-key");
+    write(folder, "DEV.KEY", "secret-key");
     write(folder, ".env.local/secret.txt", "B=2");
     const res = wt(p.dir, ["cleanup", "feat/b"], MERGED);
     assert.equal(res.status, 1);
-    for (const lost of [/STOPPED: nothing was deleted/, /notes\/draft\.md/, /\.env/, /dev\.key/, /\.env\.local\/secret\.txt/, /late fix/]) {
+    for (const lost of [/STOPPED: nothing was deleted/, /notes\/draft\.md/, /\.env/, /DEV\.KEY/, /\.env\.local\/secret\.txt/, /late fix/]) {
       assert.match(res.stderr, lost);
     }
-    assert.ok(fs.existsSync(path.join(folder, "dev.key")));
+    assert.ok(fs.existsSync(path.join(folder, "DEV.KEY")));
     assert.notEqual(git(p.dir, "branch", "--list", "feat/b"), "");
   });
-  test("cleans up a worktree with a large ignored node_modules without ENOBUFS or stderr flood", () => {
+  test("cleans up a worktree with large node_modules and .venv/*.pem without ENOBUFS or false blocks", () => {
     const p = project();
     const folder = branch(p, "feat/nm");
     const nm = path.join(folder, "node_modules/@acme/typical-package-name/dist/esm");
     fs.mkdirSync(nm, { recursive: true });
     for (let i = 0; i < 18000; i++) fs.writeFileSync(path.join(nm, `m_${i}.js`), "");
+    write(folder, "node_modules/@acme/pkg/fixture.pem", "fixture-cert");
+    write(folder, ".venv/lib/python3.12/site-packages/certifi/cacert.pem", "ca-bundle");
     const res = wt(p.dir, ["cleanup", "feat/nm"], MERGED);
     assert.equal(res.status, 0, res.stderr);
     assert.ok(res.stderr.length < 500);
@@ -438,12 +442,18 @@ describe("installer", () => {
     install(dir);
     assert.equal(git(dir, "status", "--porcelain"), "", "a second run changes nothing");
   });
-  test("strips kit-only block when copying AGENTS.md into a fresh repo", () => {
+  test("strips kit-only block, stays idempotent across CRLF/edits, and preserves !.env.example", () => {
     const dir = repo();
+    write(dir, ".gitignore", "!.env.example\n");
     assert.equal(install(dir).status, 0);
     const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
     assert.ok(!agents.includes("kit-only:start"));
+    assert.notEqual(run("git", ["check-ignore", ".env.example"], dir).status, 0, ".env.example must remain unignored");
+    // Simulate Windows CRLF checkout + local edit, then re-run install: must not append duplicate AGENTS.md.
+    const edited = agents.replace(/\n/g, "\r\n") + "# Local project note\r\n";
+    write(dir, "AGENTS.md", edited);
     assert.equal(install(dir).status, 0);
+    assert.equal(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), edited);
   });
   test("leaves a settings file it can't read alone", () => {
     const dir = repo();
@@ -478,7 +488,7 @@ describe("setup and doctor", () => {
     "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
     "guard broken": (d) => write(d, ".agents/hooks/lib/commands.mjs", "syntax error"),
     "secret patterns emptied": (d) => edit(d, ".agents/hooks/lib/secrets.mjs", (s) => s.replace(/const SECRET_PATTERNS = \[[\s\S]*?\n\];/, "const SECRET_PATTERNS = [];")),
-    "skill link removed": (d) => fs.unlinkSync(path.join(d, ".claude/skills")),
+    "skill link removed": (d) => remove(d, ".claude/skills"),
   };
 
   test("an installed project passes, and a missing layer fails", async () => {
@@ -508,7 +518,10 @@ describe("setup and doctor", () => {
     assert.equal(setup.status, 1, "commented scan-secrets and missing pre-push must fail");
     write(dir, ".husky/pre-commit", "#!/bin/sh\nnpm test\nnode scripts/scan-secrets.mjs --staged\n");
     assert.equal(inProject(dir, "doctor.mjs").status, 1, "missing pre-push must fail");
+    write(dir, ".husky/pre-push", "#!/bin/sh\nnpm run pre-push\n");
+    assert.equal(inProject(dir, "doctor.mjs").status, 1, "unrelated pre-push script must not pass");
     write(dir, ".husky/pre-push", "#!/bin/sh\n.githooks/pre-push\n");
+    write(dir, ".tmp/watchdog_state.json", "{corrupt");
     assert.equal(inProject(dir, "doctor.mjs").status, 0);
   });
 

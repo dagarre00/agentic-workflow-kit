@@ -138,7 +138,10 @@ const wdExisted = fs.existsSync(wdFile);
 const wdPrior = wdExisted ? fs.readFileSync(wdFile, "utf8") : null;
 const wdIds = HARNESSES.map((h) => `doctor-${h.name.toLowerCase().replace(/\W+/g, "")}-${process.pid}`);
 try {
-  const wdState = wdPrior ? JSON.parse(wdPrior) : {};
+  let wdState = {};
+  if (wdPrior) {
+    try { wdState = JSON.parse(wdPrior) || {}; } catch { wdState = {}; }
+  }
   for (let i = 1; i < wdIds.length; i++) wdState[wdIds[i]] = { turns: 11, reminded: 0 };
   fs.mkdirSync(path.dirname(wdFile), { recursive: true });
   fs.writeFileSync(wdFile, JSON.stringify(wdState));
@@ -156,7 +159,7 @@ if (hooksPath && hooksPath !== ".githooks") {
   const hookDirs = [hooksPath, path.dirname(hooksPath)].map((d) => path.resolve(root, d));
   const scans = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-commit"), /\bscan-secrets(?:\.mjs)?\b/));
   check(scans, `Your own hooks (${hooksPath}) run the secret check`, "Add an active line to your pre-commit hook: node scripts/scan-secrets.mjs --staged");
-  const blocksMainPush = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-push"), /pre-push|refs\/heads\/main|\bmain\b/));
+  const blocksMainPush = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-push"), /\.githooks[/\\]pre-push|refs\/heads\/(?:main|master)|\bmain\b/));
   check(blocksMainPush, `Your own hooks (${hooksPath}) guard pushes to main`, "Call .githooks/pre-push from your pre-push hook (or reject pushes to refs/heads/main).");
 } else {
   check(hooksPath === ".githooks", "Git uses .githooks in this clone", "Run: node scripts/init-workflow.mjs");

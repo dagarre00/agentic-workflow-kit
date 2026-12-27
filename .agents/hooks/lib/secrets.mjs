@@ -14,7 +14,7 @@ const SECRET_PATTERNS = [
   [/AIza[0-9A-Za-z_-]{35}/, "Google API key"],
   [/xox[baprs]-[A-Za-z0-9-]{10,}/, "Slack token"],
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, "private key"],
-  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@<>"'{}]*:[^\s@/<>"'{}]+@[^\s/@<>"'{}]+/i, "connection string containing a password"],
+  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@?#<>"'{}]*:[^\s@/?#<>"'{}]+@[^\s/?#@<>"'{}]+/i, "connection string containing a password"],
 ];
 
 // inventory.md documents secret names, so any value there is a mistake.
