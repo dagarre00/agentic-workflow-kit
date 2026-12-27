@@ -57,23 +57,58 @@ const json = (theirs, ours) => {
   return JSON.stringify(merged) === JSON.stringify(JSON.parse(theirs)) ? theirs : `${JSON.stringify(merged, null, 2)}\n`;
 };
 
+const KIT_GITIGNORE = [
+  ".tmp/",
+  ".worktrees/",
+  ".env",
+  ".env.*",
+  "!.env.example",
+  "*.pem",
+  "*.key",
+  ".claude/settings.local.json",
+  "CLAUDE.local.md",
+  ".codex/config.local.toml",
+].join("\n");
+
 function addLines(theirs, ours) {
   const have = new Set(theirs.split(/\r?\n/).map((l) => l.trim()));
-  const missing = ours.split(/\r?\n/).filter((l) => l && !l.startsWith("#") && !have.has(l));
+  const missing = ours
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#") && !have.has(l));
+  return missing.length ? append(theirs, `# agentic-workflow-kit\n${missing.join("\n")}`) : theirs;
+}
+
+const normalizeEol = (text) => text.replace(/\r\n/g, "\n");
+const stripKitOnly = (text) => `${normalizeEol(text).replace(/\n?<!-- kit-only:start -->[\s\S]*?<!-- kit-only:end -->\n?/g, "\n").trimEnd()}\n`;
+
+function mergeGitignore(theirs) {
+  const have = new Set(theirs.split(/\r?\n/).map((l) => l.trim()));
+  const missing = KIT_GITIGNORE
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#") && !have.has(l));
+  // If .env.* is newly added after an existing !.env.example, re-emit !.env.example after it so Git still tracks .env.example.
+  if (missing.includes(".env.*") && !missing.includes("!.env.example")) {
+    missing.splice(missing.indexOf(".env.*") + 1, 0, "!.env.example");
+  }
   return missing.length ? append(theirs, `# agentic-workflow-kit\n${missing.join("\n")}`) : theirs;
 }
 
 const MERGERS = {
-  "AGENTS.md": (theirs, ours) => (theirs.includes(START) ? theirs : append(theirs, `${START}\n${ours.trim()}\n${END}`)),
+  "AGENTS.md": (theirs, ours) =>
+    theirs.includes(START) || theirs.includes("node scripts/run-quiet.mjs")
+      ? theirs
+      : append(theirs, `${START}\n${stripKitOnly(ours).trim()}\n${END}`),
   "CLAUDE.md": (theirs) => (/^@AGENTS\.md$/m.test(theirs) ? theirs : append(theirs, "@AGENTS.md")),
-  ".gitignore": addLines,
+  ".gitignore": mergeGitignore,
   ".gitattributes": addLines,
   ".claude/settings.json": json,
   ".agents/hooks.json": json,
   ".codex/hooks.json": json,
 };
 
-const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|docs\/raw\/interviews\/\d.*)$/;
+const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|docs\/raw\/interviews\/\d.*|docs\/wiki\/decisions\/ADR-\d+.*\.md)$/;
 
 for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && fs.existsSync(path.join(kit, f)))) {
   const from = path.join(kit, rel);
@@ -81,10 +116,11 @@ for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && 
   if (!fs.existsSync(to)) {
     if (!dryRun) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+      if (rel === "AGENTS.md") fs.writeFileSync(to, stripKitOnly(read(from)));
+      else fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
     }
     done.added.push(rel);
-  } else if (fs.readFileSync(from).equals(fs.readFileSync(to))) {
+  } else if (rel === "AGENTS.md" ? stripKitOnly(read(from)) === normalizeEol(read(to)) : fs.readFileSync(from).equals(fs.readFileSync(to))) {
     done.unchanged.push(rel);
   } else if (MERGERS[rel]) {
     try {

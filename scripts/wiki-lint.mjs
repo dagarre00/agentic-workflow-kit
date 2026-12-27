@@ -21,7 +21,6 @@ const docsDir = path.join(root, "docs");
 const wikiDir = path.join(docsDir, "wiki");
 const indexFile = path.join(wikiDir, "index.md");
 const contextFile = path.join(docsDir, "CONTEXT.md");
-const inventoryFile = path.join(wikiDir, "deployment", "inventory.md");
 
 const errors = [];
 const warnings = [];
@@ -63,7 +62,18 @@ function walkMd(dir) {
 function parseFrontmatter(text) {
   const norm = text.replace(/\r\n/g, "\n");
   if (!norm.startsWith("---\n")) return null;
-  const end = norm.indexOf("\n---\n", 4);
+  let end = -1;
+  let pos = 4;
+  while (pos <= norm.length) {
+    const idx = norm.indexOf("\n---", pos);
+    if (idx === -1) break;
+    const after = norm[idx + 4];
+    if (after === undefined || after === "\n") {
+      end = idx;
+      break;
+    }
+    pos = idx + 4;
+  }
   if (end === -1) return null;
   const fm = {};
   for (const line of norm.slice(4, end).split("\n")) {
@@ -73,6 +83,17 @@ function parseFrontmatter(text) {
     }
   }
   return fm;
+}
+
+function parseSources(raw) {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return [];
+  return trimmed
+    .slice(1, -1)
+    .split(",")
+    .map((s) => s.trim().replace(/^['"]|['"]$/g, ""))
+    .filter(Boolean);
 }
 
 const wikiFiles = walkMd(wikiDir);
@@ -88,23 +109,45 @@ for (const md of wikiFiles) {
     for (const key of REQUIRED_KEYS) {
       if (!fm[key]) errors.push(`${relFromRoot}: missing required OKF key '${key}'.`);
     }
-    const mDays = /^(\d+)d$/.exec(fm.stale_after || "");
-    if (fm.verified && mDays) {
+    let validDateMs = null;
+    if (fm.verified) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(fm.verified)) {
         errors.push(`${relFromRoot}: invalid verified date '${fm.verified}' (use YYYY-MM-DD).`);
       } else {
         const [y, m, d] = fm.verified.split("-").map(Number);
-        const ageDays = Math.floor((todayMs - Date.UTC(y, m - 1, d)) / 86400000);
-        const limit = Number(mDays[1]);
-        if (ageDays > limit) {
-          warnings.push(`${relFromRoot}: stale (${ageDays}d old > stale_after ${limit}d).`);
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+          errors.push(`${relFromRoot}: invalid verified calendar date '${fm.verified}'.`);
+        } else {
+          validDateMs = dt.getTime();
         }
+      }
+    }
+    const mDays = /^(\d+)d$/.exec(fm.stale_after || "");
+    if (fm.stale_after && !mDays) {
+      errors.push(`${relFromRoot}: invalid stale_after '${fm.stale_after}' (use <N>d, e.g. 90d).`);
+    }
+    if (validDateMs !== null && mDays) {
+      const ageDays = Math.floor((todayMs - validDateMs) / 86400000);
+      const limit = Number(mDays[1]);
+      if (ageDays > limit) {
+        warnings.push(`${relFromRoot}: stale (${ageDays}d old > stale_after ${limit}d).`);
+      }
+    }
+    for (const src of parseSources(fm.sources)) {
+      if (src.includes("...") || /^(https?:|mailto:)/.test(src)) continue;
+      const inDocs = path.resolve(docsDir, src);
+      const inRoot = path.resolve(root, src);
+      if (!fs.existsSync(inDocs) && !fs.existsSync(inRoot)) {
+        errors.push(`${relFromRoot}: broken OKF source -> '${src}'.`);
       }
     }
   }
 
   if (path.resolve(md) !== path.resolve(indexFile)) {
-    if (!indexText.includes(`(${relFromWiki})`) && !indexText.includes(`(./${relFromWiki})`)) {
+    const escaped = relFromWiki.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const indexedRe = new RegExp(`\\((?:\\./)?${escaped}(?:#[^)\\s]*)?(?:\\s+["'][^"']*["'])?\\)`);
+    if (!indexedRe.test(indexText)) {
       errors.push(`${relFromRoot}: orphan page not linked from docs/wiki/index.md.`);
     }
   }
@@ -116,25 +159,29 @@ for (const md of wikiFiles) {
       continue;
     }
     if (inCode) continue;
-    for (const m of line.matchAll(LINK_RE)) {
-      const target = m[1].trim().split("#")[0];
+    const cleanLine = line.replace(/`+[^`]*`+/g, "");
+    for (const m of cleanLine.matchAll(LINK_RE)) {
+      const rawTarget = m[1].trim().replace(/\s+["'][^"']*["']\s*$/, "").replace(/^<|>$/g, "");
+      const target = rawTarget.split("#")[0].split("?")[0];
       if (!target || /^(https?:|mailto:|file:)/.test(target)) continue;
-      const resolved = path.resolve(path.dirname(md), target);
+      let decoded = target;
+      try { decoded = decodeURIComponent(target); } catch {}
+      const resolved = path.resolve(path.dirname(md), decoded);
       if (!fs.existsSync(resolved)) {
         errors.push(`${relFromRoot}: broken link -> '${target}'.`);
       }
     }
   }
 
+  const secretLabel = findSecret(text, md);
+  if (secretLabel) {
+    errors.push(`${relFromRoot}: looks like it contains a ${secretLabel}. Store names only.`);
+  }
+
   const lineCount = text.split(/\r?\n/).length;
   if (path.basename(md) !== "log.md" && lineCount > 250) {
     warnings.push(`${relFromRoot}: ${lineCount} lines (consider splitting <= 200-250 lines).`);
   }
-}
-
-if (fs.existsSync(inventoryFile)) {
-  const label = findSecret(fs.readFileSync(inventoryFile, "utf8"), inventoryFile);
-  if (label) errors.push(`docs/wiki/deployment/inventory.md: looks like it contains a ${label}. Store names only.`);
 }
 
 console.log(`Wiki Lint: scanned ${wikiFiles.length} page(s), ${errors.length} error(s), ${warnings.length} warning(s).`);

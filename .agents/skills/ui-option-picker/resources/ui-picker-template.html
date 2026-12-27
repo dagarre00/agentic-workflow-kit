@@ -15,6 +15,8 @@
       --primary: #2563eb;
       --primary-fg: #ffffff;
       --ok: #15803d;
+      --crit: #b91c1c;
+      --crit-bg: #fee2e2;
       --radius: 10px;
       --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -30,6 +32,8 @@
         --primary: #58a6ff;
         --primary-fg: #0b111b;
         --ok: #3fb950;
+        --crit: #f87171;
+        --crit-bg: rgba(239, 68, 68, 0.16);
       }
     }
     :root[data-theme="dark"] {
@@ -42,6 +46,8 @@
       --primary: #58a6ff;
       --primary-fg: #0b111b;
       --ok: #3fb950;
+      --crit: #f87171;
+      --crit-bg: rgba(239, 68, 68, 0.16);
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: var(--font); font-size: 14px; background: var(--bg); color: var(--text); }
@@ -52,19 +58,23 @@
     .muted { color: var(--muted); font-size: 12.5px; }
     .btn { padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; }
     .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .btn-danger { background: var(--crit-bg); color: var(--crit); border-color: var(--crit); }
     .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; }
     .grid.focused { grid-template-columns: 1fr; }
     .variant { border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
     .variant.picked { border-color: var(--primary); }
     .variant-head { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
     .frame-stage { background: var(--surface-2); padding: 12px; display: flex; justify-content: center; overflow-x: auto; }
-    iframe.preview { border: 1px solid var(--border); border-radius: 8px; background: #ffffff; height: 420px; width: 100%; transition: width 180ms ease; }
+    iframe.preview { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); height: 420px; width: 100%; transition: width 180ms ease; }
     .variant-foot { padding: 12px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
     select, input[type="text"], textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }
-    .mix-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    textarea.mono { font-family: var(--mono); font-size: 12px; }
+    .mix-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
     .sticky { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--border); padding: 10px 16px; z-index: 10; }
     .sticky-inner { max-width: 1280px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .hidden { display: none !important; }
+    :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
   </style>
 </head>
 <body>
@@ -85,11 +95,12 @@
           <button class="btn" data-vp="375px" type="button">Mobile</button>
           <button class="btn" id="btn-layout" type="button">Focused View</button>
           <button class="btn" id="btn-theme" type="button">Theme</button>
+          <button class="btn" id="btn-reset" type="button">Reset</button>
         </div>
       </div>
     </header>
 
-    <section id="variants-grid" class="grid"></section>
+    <section id="variants-grid" class="grid" aria-label="Design Variants"></section>
 
     <section class="card" style="display:flex; flex-direction:column; gap:12px;">
       <h2 style="margin:0; font-size:15px;">Mix &amp; Match / Final Tweaks</h2>
@@ -112,12 +123,25 @@
         <textarea id="final-notes" rows="3" placeholder="e.g., Use Option A's sidebar + Option B's compact table row height; rename CTA to 'Create Project'..."></textarea>
       </div>
     </section>
+
+    <section id="export-panel" class="card hidden" style="display:flex; flex-direction:column; gap:10px;" aria-label="Export Preview">
+      <div class="row between">
+        <h2 style="margin:0; font-size:15px;">Decision Brief Preview</h2>
+        <div class="row">
+          <button class="btn btn-primary" id="pv-md" type="button">Markdown</button>
+          <button class="btn" id="pv-json" type="button">JSON</button>
+          <button class="btn" id="btn-close-pv" type="button">Hide</button>
+        </div>
+      </div>
+      <textarea id="pv-box" class="mono" rows="10" readonly aria-label="Exported decision brief"></textarea>
+    </section>
   </div>
 
   <div class="sticky">
     <div class="sticky-inner">
-      <span class="muted" id="status" role="status">Pick a preferred variant above or mix elements below.</span>
+      <span class="muted" id="status" role="status">Pick a preferred variant above or mix elements below. Choices save locally.</span>
       <div class="row">
+        <button class="btn" id="btn-preview" type="button">Preview Brief</button>
         <button class="btn" id="btn-json" type="button">Export JSON</button>
         <button class="btn btn-primary" id="btn-copy" type="button">Copy Decision Brief</button>
       </div>
@@ -125,21 +149,29 @@
   </div>
 
   <!-- === AGENT-CONFIGURABLE MOCKUPS: one <template> per variant, matching the ids below ===
-       Each becomes the <body> of its own isolated page. <style> and <script> tags work normally. -->
+       Each becomes the <body> of its own isolated page. Use [data-theme="dark"] CSS rules to support theme switching. -->
   <template data-variant="A">
-    <style>body { font-family: system-ui; padding: 24px; margin: 0; background: #fff; color: #111; }</style>
+    <style>
+      :root { --bg: #ffffff; --fg: #111827; --muted: #52525b; --cta: #2563eb; }
+      :root[data-theme="dark"] { --bg: #0f172a; --fg: #f8fafc; --muted: #94a3b8; --cta: #3b82f6; }
+      body { font-family: system-ui; padding: 24px; margin: 0; background: var(--bg); color: var(--fg); }
+    </style>
     <h2 style="margin:0 0 8px;">Option A Mockup</h2>
-    <p style="color:#555;margin:0 0 16px;">Replace with a real interactive component mockup.</p>
-    <button id="save" style="padding:10px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">Primary Action</button>
+    <p style="color:var(--muted);margin:0 0 16px;">Replace with a real interactive component mockup.</p>
+    <button id="save" style="padding:10px 16px;border-radius:8px;border:0;background:var(--cta);color:#fff;font-weight:600;cursor:pointer;">Primary Action</button>
     <script>document.getElementById("save").onclick = (e) => { e.target.textContent = "Saved!"; };</script>
   </template>
   <template data-variant="B">
-    <style>body { font-family: system-ui; padding: 16px; margin: 0; background: #0f172a; color: #f8fafc; }</style>
-    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #334155;padding-bottom:10px;margin-bottom:12px;">
+    <style>
+      :root { --bg: #f8fafc; --fg: #0f172a; --muted: #475569; --line: #cbd5e1; }
+      :root[data-theme="dark"] { --bg: #0f172a; --fg: #f8fafc; --muted: #94a3b8; --line: #334155; }
+      body { font-family: system-ui; padding: 16px; margin: 0; background: var(--bg); color: var(--fg); }
+    </style>
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px;">
       <strong>Option B Command View</strong>
-      <span style="font-size:12px;color:#94a3b8;">Cmd+K</span>
+      <span style="font-size:12px;color:var(--muted);">Cmd+K</span>
     </div>
-    <p style="color:#cbd5e1;font-size:13px;">Replace with a second distinct layout &amp; interaction pattern.</p>
+    <p style="color:var(--muted);font-size:13px;">Replace with a second distinct layout &amp; interaction pattern.</p>
   </template>
 
   <script>
@@ -164,22 +196,76 @@
       ]
     };
 
-    const state = { picked: PICKER_CONFIG.variants[0]?.id || "", vp: "100%", focused: false, notesByVariant: {} };
     const $ = (id) => document.getElementById(id);
-    const esc = (s) => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const SAVE_KEY = `ui-picker:${PICKER_CONFIG.id}`;
+    const currentTheme = () => document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
-    function mockup(id) {
+    const state = {
+      picked: PICKER_CONFIG.variants[0]?.id || "",
+      vp: "100%",
+      focused: false,
+      fmt: "md",
+      notesByVariant: {},
+      mix: { layout: "same", style: "same", flow: "same" },
+      finalNotes: "",
+      resetArmed: false
+    };
+
+    function save() {
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify({
+          picked: state.picked,
+          notesByVariant: state.notesByVariant,
+          mix: state.mix,
+          finalNotes: state.finalNotes
+        }));
+      } catch {}
+    }
+
+    function restore() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVE_KEY)) || {};
+        if (saved.picked && PICKER_CONFIG.variants.some(v => v.id === saved.picked)) state.picked = saved.picked;
+        if (saved.notesByVariant && typeof saved.notesByVariant === "object") state.notesByVariant = saved.notesByVariant;
+        if (saved.mix && typeof saved.mix === "object") Object.assign(state.mix, saved.mix);
+        if (typeof saved.finalNotes === "string") state.finalNotes = saved.finalNotes;
+      } catch {}
+    }
+
+    function mockup(id, theme) {
       const t = document.querySelector(`template[data-variant="${CSS.escape(id)}"]`);
       const body = t ? t.innerHTML : `<p>Missing mockup: add a template with data-variant="${esc(id)}".</p>`;
-      return `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${body}</body></html>`;
+      const themeSync = `<script>window.addEventListener("message",function(e){if(e.data&&e.data.type==="ui-picker-theme"){document.documentElement.setAttribute("data-theme",e.data.theme);}});<\/script>`;
+      return `<!doctype html><html lang="en" data-theme="${esc(theme)}"><head><meta name="viewport" content="width=device-width, initial-scale=1">${themeSync}</head><body>${body}</body></html>`;
+    }
+
+    function syncIframeThemes(theme) {
+      document.querySelectorAll("iframe.preview").forEach(f => {
+        try { f.contentWindow?.postMessage({ type: "ui-picker-theme", theme }, "*"); } catch {}
+      });
+    }
+
+    function updatePreview() {
+      $("pv-box").value = state.fmt === "md" ? markdown() : JSON.stringify(payload(), null, 2);
+      $("pv-md").className = state.fmt === "md" ? "btn btn-primary" : "btn";
+      $("pv-json").className = state.fmt === "json" ? "btn btn-primary" : "btn";
     }
 
     function init() {
+      restore();
       $("board-id").textContent = PICKER_CONFIG.id;
       $("board-title").textContent = PICKER_CONFIG.title;
       $("board-desc").textContent = PICKER_CONFIG.description;
       const opts = `<option value="same">Same as Picked Winner</option>` + PICKER_CONFIG.variants.map(v => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("");
-      ["mix-layout", "mix-style", "mix-flow"].forEach(id => $(id).innerHTML = opts);
+      ["layout", "style", "flow"].forEach(k => {
+        const el = $(`mix-${k}`);
+        el.innerHTML = opts;
+        el.value = state.mix[k] || "same";
+        el.addEventListener("change", () => { state.mix[k] = el.value; save(); updatePreview(); });
+      });
+      $("final-notes").value = state.finalNotes;
+      $("final-notes").addEventListener("input", e => { state.finalNotes = e.target.value; save(); updatePreview(); });
       render();
     }
 
@@ -189,12 +275,14 @@
         const picked = b.dataset.pick === state.picked;
         b.className = picked ? "btn btn-primary" : "btn";
         b.textContent = picked ? "✓ Selected" : "Pick This";
-        b.setAttribute("aria-pressed", picked);
+        b.setAttribute("aria-pressed", String(picked));
         b.closest(".variant").classList.toggle("picked", picked);
       });
+      updatePreview();
     }
 
     function render() {
+      const theme = currentTheme();
       $("variants-grid").innerHTML = PICKER_CONFIG.variants.map(v => {
         return `<article class="variant">
           <div class="variant-head">
@@ -205,7 +293,7 @@
             <button type="button" class="btn" aria-label="Pick ${esc(v.name)}" data-pick="${esc(v.id)}"></button>
           </div>
           <div class="frame-stage">
-            <iframe class="preview" style="width:${state.vp};" sandbox="allow-scripts" srcdoc="${esc(mockup(v.id))}" title="${esc(v.name)}"></iframe>
+            <iframe class="preview" style="width:${state.vp};" sandbox="allow-scripts" srcdoc="${esc(mockup(v.id, theme))}" title="${esc(v.name)}"></iframe>
           </div>
           <div class="variant-foot">
             <div class="muted"><strong>Trade-off:</strong> ${esc(v.tradeoff)}</div>
@@ -217,10 +305,13 @@
       document.querySelectorAll("[data-pick]").forEach(b => b.addEventListener("click", () => {
         state.picked = b.dataset.pick;
         $("status").textContent = `Selected Option ${state.picked}.`;
+        save();
         showPicked();
       }));
       document.querySelectorAll("[data-vnote]").forEach(inp => inp.addEventListener("input", e => {
         state.notesByVariant[inp.dataset.vnote] = e.target.value;
+        save();
+        updatePreview();
       }));
       showPicked();
     }
@@ -251,6 +342,13 @@
       return lines.join("\n");
     }
 
+    function openPreview(fmt) {
+      if (fmt) state.fmt = fmt;
+      $("export-panel").classList.remove("hidden");
+      updatePreview();
+      $("export-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
     document.querySelectorAll("[data-vp]").forEach(b => b.addEventListener("click", () => {
       state.vp = b.dataset.vp;
       document.querySelectorAll("[data-vp]").forEach(x => x.className = x === b ? "btn btn-primary" : "btn");
@@ -262,21 +360,67 @@
       $("variants-grid").classList.toggle("focused", state.focused);
     });
     $("btn-theme").addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-      document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+      const next = currentTheme() === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      syncIframeThemes(next);
     });
+    let resetTimer = null;
+    $("btn-reset").addEventListener("click", () => {
+      if (!state.resetArmed) {
+        state.resetArmed = true;
+        $("btn-reset").textContent = "Confirm Reset?";
+        $("btn-reset").className = "btn btn-danger";
+        $("status").textContent = "Click 'Confirm Reset?' again within 5 seconds to reset selections.";
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          state.resetArmed = false;
+          $("btn-reset").textContent = "Reset";
+          $("btn-reset").className = "btn";
+        }, 5000);
+        return;
+      }
+      clearTimeout(resetTimer);
+      state.resetArmed = false;
+      $("btn-reset").textContent = "Reset";
+      $("btn-reset").className = "btn";
+      state.picked = PICKER_CONFIG.variants[0]?.id || "";
+      state.notesByVariant = {};
+      state.mix = { layout: "same", style: "same", flow: "same" };
+      state.finalNotes = "";
+      ["layout", "style", "flow"].forEach(k => $(`mix-${k}`).value = "same");
+      $("final-notes").value = "";
+      document.querySelectorAll("[data-vnote]").forEach(inp => inp.value = "");
+      save();
+      showPicked();
+      $("status").textContent = "Selections and notes cleared.";
+    });
+    $("btn-preview").addEventListener("click", () => {
+      if ($("export-panel").classList.contains("hidden")) openPreview("md");
+      else $("export-panel").classList.add("hidden");
+    });
+    $("btn-close-pv").addEventListener("click", () => $("export-panel").classList.add("hidden"));
+    $("pv-md").addEventListener("click", () => { state.fmt = "md"; updatePreview(); });
+    $("pv-json").addEventListener("click", () => { state.fmt = "json"; updatePreview(); });
     $("btn-copy").addEventListener("click", () => {
       const md = markdown();
-      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(md).then(() => $("status").textContent = "Copied Decision Brief to clipboard!").catch(() => prompt("Copy Decision Brief:", md));
-      else prompt("Copy Decision Brief:", md);
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(md)
+          .then(() => $("status").textContent = "Copied Decision Brief to clipboard!")
+          .catch(() => { openPreview("md"); $("status").textContent = "Clipboard restricted—copy from the Decision Brief Preview below."; });
+      } else {
+        openPreview("md");
+        $("status").textContent = "Copy from the Decision Brief Preview below.";
+      }
     });
     $("btn-json").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(payload(), null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = `${PICKER_CONFIG.id}-decision.json`;
       a.click();
-      URL.revokeObjectURL(a.href);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      $("status").textContent = `Downloaded ${a.download}`;
     });
     init();
   </script>

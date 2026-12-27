@@ -2,29 +2,13 @@
   "permissions": {
     "deny": [
       "Read(./.env)",
-      "Read(./.env.*)",
-      "Read(./node_modules/**)",
-      "Read(./.venv/**)",
-      "Read(./dist/**)",
-      "Read(./build/**)",
-      "Read(./.next/**)",
-      "Read(./target/**)",
-      "Read(./package-lock.json)",
-      "Read(./pnpm-lock.yaml)",
-      "Read(./yarn.lock)",
-      "Read(./Cargo.lock)",
-      "Read(./poetry.lock)",
-      "Bash(git push --force *)",
-      "Bash(git push -f *)",
-      "Bash(git push origin main*)",
-      "Bash(git push origin master*)",
       "Bash(gh pr merge *)"
     ]
   },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit",
+        "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",

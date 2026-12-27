@@ -8,7 +8,7 @@ stale_after: 90d
 
 # Architecture Overview
 
-> Keep under 200 lines. Link deeper details to [data-model.md](./data-model.md), [api-contracts.md](./api-contracts.md), and [decisions/ADR-0001-agentic-workflow.md](../decisions/ADR-0001-agentic-workflow.md).
+> Keep under 200 lines. Link deeper details to [data-model.md](./data-model.md), [api-contracts.md](./api-contracts.md), and [decisions/_template.md](../decisions/_template.md).
 
 ## System Boundaries & Modules
 ```mermaid

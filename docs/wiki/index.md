@@ -27,8 +27,7 @@ stale_after: 30d
 - [architecture/overview.md](./architecture/overview.md) — System context, module boundaries, and high-level data flow.
 - [architecture/data-model.md](./architecture/data-model.md) — Persistent entities, schema invariants, and migration rules.
 - [architecture/api-contracts.md](./architecture/api-contracts.md) — External/internal API schemas, error contracts, and trust boundaries.
-- [decisions/ADR-0001-agentic-workflow.md](./decisions/ADR-0001-agentic-workflow.md) — Baseline ADR adopting ICM + LLM Wiki, Ponytail Full, and multi-harness SSoT.
-- [decisions/ADR-0002-kit-audit-decisions.md](./decisions/ADR-0002-kit-audit-decisions.md) — What changed after the audit: honest guard, no RTK, smaller always-on text, fewer subagents and review rounds.
+- [decisions/_template.md](./decisions/_template.md) — Reusable ADR template (add project decisions as `ADR-NNNN-<slug>.md`; leave blank while this repo is the kit template).
 
 ## Deployment & Verification
 - [deployment/inventory.md](./deployment/inventory.md) — Active cloud services, environments, and required secret **names/vaults/owners ONLY (zero values)**.

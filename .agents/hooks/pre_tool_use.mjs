@@ -11,7 +11,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { checkCommand } from "./lib/commands.mjs";
 import { readCall, writeDecision } from "./lib/harness.mjs";
-import { findSecret, isEnvFile, isSecretFile } from "./lib/secrets.mjs";
+import { findSecret, isSecretFile } from "./lib/secrets.mjs";
 
 const ALWAYS_NOISY = /\/(node_modules|\.venv|venv|\.next|__pycache__)\//;
 const NOISY_IF_IGNORED = /\/(dist|build|target|\.tmp\/logs)\//;
@@ -27,7 +27,7 @@ function isGitIgnored(file, cwd) {
 
 function checkRead({ paths, bounded, cwd }) {
   for (const file of paths) {
-    if (isEnvFile(file)) return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment/inventory.md.`;
+    if (isSecretFile(file)) return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment/inventory.md.`;
     if (bounded) continue;
     const full = "/" + file.replace(/\\/g, "/");
     const name = path.posix.basename(full);

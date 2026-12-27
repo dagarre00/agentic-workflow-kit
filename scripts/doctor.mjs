@@ -48,7 +48,15 @@ const HARNESSES = [
     name: "Claude Code",
     file: ".claude/settings.json",
     groups: (config) => config.hooks?.PreToolUse ?? [],
-    tools: { Bash: SHELL_ARGS, PowerShell: SHELL_ARGS, Read: { file_path: inRoot(".env") }, Write: { file_path: inRoot(".env"), content: "A=1" }, Edit: { file_path: inRoot(".env"), new_string: "A=1" } },
+    watchdogHooks: (config) => (config.hooks?.UserPromptSubmit ?? []).flatMap((g) => g.hooks ?? []),
+    tools: {
+      Bash: SHELL_ARGS,
+      PowerShell: SHELL_ARGS,
+      Read: { file_path: inRoot(".env") },
+      Write: { file_path: inRoot(".env"), content: "A=1" },
+      Edit: { file_path: inRoot(".env"), new_string: "A=1" },
+      NotebookEdit: { notebook_path: inRoot(".env"), new_source: "A=1" },
+    },
     payload: (name, args) => ({ tool_name: name, tool_input: args, cwd: root }),
     options: { env: { ...process.env, CLAUDE_PROJECT_DIR: root }, shell: bashPath() },
     decision: (out) => out.hookSpecificOutput?.permissionDecision,
@@ -57,6 +65,7 @@ const HARNESSES = [
     name: "Codex",
     file: ".codex/hooks.json",
     groups: (config) => config.hooks?.PreToolUse ?? [],
+    watchdogHooks: (config) => (config.hooks?.UserPromptSubmit ?? []).flatMap((g) => g.hooks ?? []),
     tools: { Bash: SHELL_ARGS, apply_patch: { command: "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch" } },
     payload: (name, args) => ({ tool_name: name, tool_input: args, cwd: root }),
     options: { shell: true },
@@ -78,6 +87,39 @@ function guardBlocks(harness, tool, args) {
   });
 }
 
+function watchdogFires(harness, id) {
+  const config = JSON.parse(fs.readFileSync(inRoot(harness.file), "utf8"));
+  const handlers = harness.watchdogHooks
+    ? harness.watchdogHooks(config)
+    : Object.values(config).filter((h) => h.enabled !== false).flatMap((h) => h.PreInvocation ?? []);
+  const isAgy = harness.name === "Antigravity";
+  const payload = isAgy
+    ? { hookEventName: "PreInvocation", conversationId: id, workspacePaths: [root], invocationNum: 0, initialNumSteps: 40 }
+    : { session_id: id, hook_event_name: "UserPromptSubmit" };
+  return handlers.some((h) => {
+    const command = (isWin && h.commandWindows) || h.command;
+    const res = run(command, [], { ...harness.options, input: JSON.stringify(payload) });
+    try {
+      const out = JSON.parse(res.stdout);
+      return isAgy ? Array.isArray(out.injectSteps) && out.injectSteps.length > 0 : Boolean(out.hookSpecificOutput?.additionalContext);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** True when a shell hook file has an active (non-comment) line matching `pattern`. */
+function hasActiveHookLine(file, pattern) {
+  if (!fs.existsSync(file)) return false;
+  return fs
+    .readFileSync(file, "utf8")
+    .split(/\r?\n/)
+    .some((line) => {
+      const code = line.replace(/(^|\s)#.*$/, "").trim();
+      return Boolean(code) && pattern.test(code);
+    });
+}
+
 console.log("Agent guard");
 for (const harness of HARNESSES) {
   if (!fs.existsSync(inRoot(harness.file))) {
@@ -90,15 +132,35 @@ for (const harness of HARNESSES) {
 const agy = HARNESSES[0];
 check(!guardBlocks(agy, "run_command", { CommandLine: "git status" }), "Ordinary commands are allowed");
 
+// Test context_watchdog via each harness's configured hook, cleaning up temporary state entries afterward.
+const wdFile = inRoot(".tmp", "watchdog_state.json");
+const wdExisted = fs.existsSync(wdFile);
+const wdPrior = wdExisted ? fs.readFileSync(wdFile, "utf8") : null;
+const wdIds = HARNESSES.map((h) => `doctor-${h.name.toLowerCase().replace(/\W+/g, "")}-${process.pid}`);
+try {
+  let wdState = {};
+  if (wdPrior) {
+    try { wdState = JSON.parse(wdPrior) || {}; } catch { wdState = {}; }
+  }
+  for (let i = 1; i < wdIds.length; i++) wdState[wdIds[i]] = { turns: 11, reminded: 0 };
+  fs.mkdirSync(path.dirname(wdFile), { recursive: true });
+  fs.writeFileSync(wdFile, JSON.stringify(wdState));
+  const missedWd = HARNESSES.filter((h, i) => fs.existsSync(inRoot(h.file)) && !watchdogFires(h, wdIds[i])).map((h) => h.name);
+  check(!missedWd.length, `Context watchdog triggers in all harnesses${missedWd.length ? ` (failed: ${missedWd.join(", ")})` : ""}`, "Check context_watchdog.mjs configuration in harness hook files.");
+} finally {
+  if (wdPrior !== null) fs.writeFileSync(wdFile, wdPrior);
+  else fs.rmSync(wdFile, { force: true });
+}
+
 console.log("Git hooks");
 const hooksPath = run("git", ["config", "core.hooksPath"]).stdout.trim();
 if (hooksPath && hooksPath !== ".githooks") {
   // For example husky, which points Git at .husky/_ and keeps the real hooks one level up.
-  const scans = [hooksPath, path.dirname(hooksPath)].some((d) => {
-    const file = path.resolve(root, d, "pre-commit");
-    return fs.existsSync(file) && fs.readFileSync(file, "utf8").includes("scan-secrets");
-  });
-  check(scans, `Your own hooks (${hooksPath}) run the secret check`, "Add to your pre-commit hook: node scripts/scan-secrets.mjs --staged");
+  const hookDirs = [hooksPath, path.dirname(hooksPath)].map((d) => path.resolve(root, d));
+  const scans = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-commit"), /\bscan-secrets(?:\.mjs)?\b/));
+  check(scans, `Your own hooks (${hooksPath}) run the secret check`, "Add an active line to your pre-commit hook: node scripts/scan-secrets.mjs --staged");
+  const blocksMainPush = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-push"), /\.githooks[/\\]pre-push|refs\/heads\/(?:main|master)|\bmain\b/));
+  check(blocksMainPush, `Your own hooks (${hooksPath}) guard pushes to main`, "Call .githooks/pre-push from your pre-push hook (or reject pushes to refs/heads/main).");
 } else {
   check(hooksPath === ".githooks", "Git uses .githooks in this clone", "Run: node scripts/init-workflow.mjs");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "kit-doctor-"));
@@ -124,14 +186,16 @@ const agents = fs.existsSync(inRoot("AGENTS.md")) ? fs.readFileSync(inRoot("AGEN
 check(agents.includes("node scripts/run-quiet.mjs"), "AGENTS.md has the kit's instructions");
 check(fs.existsSync(inRoot("CLAUDE.md")) && /^@AGENTS\.md$/m.test(fs.readFileSync(inRoot("CLAUDE.md"), "utf8")), "CLAUDE.md loads AGENTS.md");
 const skillsDir = inRoot(".agents", "skills");
-const skills = fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir) : [];
+const skills = fs.existsSync(skillsDir)
+  ? fs.readdirSync(skillsDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)
+  : [];
 const broken = skills.filter((name) => {
   const file = path.join(skillsDir, name, "SKILL.md");
   const linked = inRoot(".claude", "skills", name, "SKILL.md");
   return !fs.existsSync(file) || !fs.existsSync(linked) || !new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`).test(fs.readFileSync(file, "utf8"));
 });
 check(skills.length > 0 && !broken.length, `Every tool can load the ${skills.length} skills${broken.length ? ` (broken: ${broken.join(", ")})` : ""}`, "Run: node scripts/init-workflow.mjs");
-const scripts = ["harvest-debt", "protect-main", "run-quiet", "scan-secrets", "wiki-lint", "worktree"];
+const scripts = ["harvest-debt", "init-workflow", "protect-main", "run-quiet", "scan-secrets", "wiki-lint", "worktree", "lib/link-skills"];
 const badScripts = scripts.filter((s) => run(process.execPath, ["--check", inRoot("scripts", `${s}.mjs`)]).status !== 0);
 check(!badScripts.length, `Scripts are present${badScripts.length ? ` (missing or broken: ${badScripts.join(", ")})` : ""}`);
 check(findSecret("password: correct-horse-battery-staple", "docs/wiki/deployment/inventory.md") !== null, "Secret values in inventory.md are recognised");

@@ -12,5 +12,3 @@ stale_after: 365d
 > Format: `## [YYYY-MM-DD] <bootstrap|ingest|sync|decision|lint> | <Concise Summary>`
 
 ## [2026-12-27] bootstrap | Initialized ICM + LLM Wiki scaffold from agentic-workflow-kit
-
-## [2026-12-27] decision | Kit audit decisions -> ADR-0002, index, testing-strategy

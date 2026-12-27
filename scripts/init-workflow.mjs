@@ -31,14 +31,17 @@ function setUpGitHooks() {
     return;
   }
   console.log(`[action needed] This project already has Git hooks (${configured || ownHooks.join(", ")}), so they were left alone.`);
-  console.log("  Add this line to your pre-commit hook:  node scripts/scan-secrets.mjs --staged");
+  console.log("  Add to your pre-commit hook:  node scripts/scan-secrets.mjs --staged");
+  console.log("  Add to your pre-push hook:    .githooks/pre-push (or block pushes to refs/heads/main)");
 }
 
 function linkGlobally() {
   for (const dir of [".agents/skills", ".claude/skills", ".gemini/config/skills"]) {
     const target = path.join(os.homedir(), dir);
     fs.mkdirSync(target, { recursive: true });
-    for (const name of fs.readdirSync(path.join(root, ".agents", "skills"))) {
+    for (const entry of fs.readdirSync(path.join(root, ".agents", "skills"), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const name = entry.name;
       const dest = path.join(target, name);
       const source = path.join(root, ".agents", "skills", name);
       const stat = fs.lstatSync(dest, { throwIfNoEntry: false });
@@ -46,7 +49,9 @@ function linkGlobally() {
         console.log(`[skipped] ${dest} is your own folder.`);
         continue;
       }
-      if (stat) fs.unlinkSync(dest);
+      if (stat) {
+        try { fs.unlinkSync(dest); } catch { fs.rmdirSync(dest); }
+      }
       fs.symlinkSync(source, dest, "junction");
     }
     console.log(`[ok] Skills linked into ${target}`);
@@ -62,11 +67,15 @@ if (flags.includes("--global")) linkGlobally();
 for (const [tool, why] of [["gh", "pull requests and worktree cleanup"], ["rg", "fast search"]]) {
   if (run(tool, ["--version"]).error) console.log(`[missing] ${tool}: needed for ${why}`);
 }
-if (flags.includes("--protect-main")) run(process.execPath, [path.join(root, "scripts", "protect-main.mjs")], { stdio: "inherit" });
+let protectStatus = 0;
+if (flags.includes("--protect-main")) {
+  protectStatus = run(process.execPath, [path.join(root, "scripts", "protect-main.mjs")], { stdio: "inherit" }).status ?? 1;
+}
 
 console.log(`
 Before you start:
   Antigravity: open this folder and choose to trust it. Project hooks don't load until you do.
   Codex: run /hooks once and trust .codex/hooks.json.
 `);
-process.exit(run(process.execPath, [path.join(root, "scripts", "doctor.mjs")], { stdio: "inherit" }).status ?? 1);
+const doctorStatus = run(process.execPath, [path.join(root, "scripts", "doctor.mjs")], { stdio: "inherit" }).status ?? 1;
+process.exit(doctorStatus || protectStatus);

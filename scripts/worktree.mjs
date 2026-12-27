@@ -9,13 +9,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { isEnvFile } from "../.agents/hooks/lib/secrets.mjs";
+import { isSecretFile } from "../.agents/hooks/lib/secrets.mjs";
 import { linkSkills } from "./lib/link-skills.mjs";
 
 const TYPES = ["feat", "fix", "refactor", "docs", "chore", "test", "ci"];
 
 function run(bin, args, cwd) {
-  return spawnSync(bin, args, { cwd, encoding: "utf8", windowsHide: true });
+  return spawnSync(bin, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
 }
 
 function fail(message, code = 1) {
@@ -25,7 +25,10 @@ function fail(message, code = 1) {
 
 function git(args, cwd = mainRoot) {
   const res = run("git", args, cwd);
-  if (res.status !== 0) fail((res.stderr || res.stdout || `git ${args[0]} failed`).trim());
+  if (res.status !== 0) {
+    const raw = (res.stderr || res.error?.message || res.stdout || `git ${args[0]} failed`).trim();
+    fail(raw.length > 2000 ? `${raw.slice(0, 2000)}… [truncated]` : raw);
+  }
   return res.stdout.trim();
 }
 
@@ -62,15 +65,42 @@ function findWorktree(branch) {
   return null;
 }
 
-/** Files in the worktree that exist nowhere else. */
+function readRegularFile(file) {
+  try {
+    return fs.statSync(file).isFile() ? fs.readFileSync(file) : null;
+  } catch {
+    return null;
+  }
+}
+
+const IGNORED_NOISE_DIRS = ["node_modules", ".venv", "venv", "dist", "build", ".next", "target"];
+
+/** Files in the worktree that exist nowhere else (tracked/untracked changes plus ignored secret files). */
 function unsavedFiles(dir) {
-  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
-  return lines(git(["-c", "core.quotePath=false", "status", "--porcelain", "--ignored", "--untracked-files=all"], dir)).filter((line) => {
-    if (!line.startsWith("!!")) return true;
-    // Ignored files are build output, except .env files, which matter unless the main folder has the same one.
-    const file = line.slice(3);
-    return isEnvFile(file) && read(path.join(dir, file)) !== read(path.join(mainRoot, file));
-  });
+  const dirty = lines(git(["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"], dir));
+  // Query ignored secret files directly while excluding dependency/build trees (e.g. .venv certifi/*.pem, node_modules fixtures).
+  const excludes = IGNORED_NOISE_DIRS.map((d) => `:(exclude,glob)**/${d}/**`);
+  const ignoredSecrets = lines(
+    git(
+      [
+        "-c", "core.quotePath=false", "ls-files", "--others", "--ignored", "--exclude-standard",
+        "--",
+        ":(glob,icase)**/.env", ":(glob,icase)**/.env.*", ":(glob,icase)**/.env/**", ":(glob,icase)**/.env.*/**",
+        ":(glob,icase)**/*.pem", ":(glob,icase)**/*.key",
+        ...excludes,
+      ],
+      dir
+    )
+  )
+    .filter((file) => {
+      if (!isSecretFile(file)) return false;
+      const local = readRegularFile(path.join(dir, file));
+      if (!local) return false;
+      const mainCopy = readRegularFile(path.join(mainRoot, file));
+      return !mainCopy || !local.equals(mainCopy);
+    })
+    .map((file) => `!! ${file}`);
+  return [...dirty, ...ignoredSecrets];
 }
 
 /** The pull request's state, and the commits on `branch` that it doesn't contain. */
@@ -124,6 +154,12 @@ const commands = {
     const exists = gitOk(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
     const dir = findWorktree(branch);
     if (dir === mainRoot) fail(`ERROR: '${branch}' is checked out in the main folder. Switch it to ${trunk} first.`);
+    if (dir) {
+      const rel = path.relative(dir, path.resolve(process.cwd()));
+      if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+        fail(`ERROR: your current folder is inside '${dir}'. Run cleanup from ${mainRoot} instead.`);
+      }
+    }
 
     const pr = pullRequest(branch);
     const problems = [];
