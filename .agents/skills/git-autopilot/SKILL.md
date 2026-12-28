@@ -18,8 +18,8 @@ A person approves and merges every pull request. Everything before and after tha
 If a layer blocks you, don't look for another way to run the same thing. Tell the user.
 
 ## 1. Start
-`<type>` is feat, fix, refactor, docs, chore, test or ci. Start from an up-to-date `main`.
-- **One branch at a time:** `git checkout -b <type>/<slug>`
+`<type>` is feat, fix, refactor, docs, chore, test or ci. Always start from the latest `main`, not from another branch.
+- **One branch at a time:** `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`
 - **Parallel branches:** `node scripts/worktree.mjs new <type>/<slug>`, then work in the folder it prints.
 
 Aim for under 400 changed lines per pull request.

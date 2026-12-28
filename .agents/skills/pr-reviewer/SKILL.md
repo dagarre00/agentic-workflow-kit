@@ -23,7 +23,7 @@ Run this in a fresh subagent if your tool has them, so the author's reasoning do
 3. **Real Load & Performance:** Unbounded queries/loops, N+1 calls, missing timeouts/pagination, memory growth, blocking I/O on hot paths.
 4. **Test Coverage (Ponytail Rule):** Every new non-trivial branch, loop, parser, money, or security path MUST have a focused test that actually asserts behavior (not tautological mocks). Flag syntax-only verification, untested missing/null/blank branches, and tests that check only self-written mocks or schemas instead of real contracts or fixtures.
 5. **Ponytail Bloat Check:** Flag speculative abstractions, unused config flags, unneeded new dependencies, duplicated helpers, or code that could be replaced by an existing codebase/stdlib primitive.
-6. **Wiki & Ops Sync:** If env vars, services, DB schema, or API contracts changed, verify `docs/wiki/deployment/inventory.md` and `architecture/` match the code and `node scripts/wiki-lint.mjs` passes. Factual drift or a failing lint is `MAJOR`.
+6. **Wiki & Ops Sync:** If env vars, services, DB schema, or API contracts changed, verify `docs/wiki/deployment/inventory.md` and `architecture/` match the code. If docs changed, `node scripts/wiki-lint.mjs` must pass. Factual drift or a failing lint is `MAJOR`.
    Doc bookkeeping (story checkboxes, `log.md`, `todo.md`) is **not** a finding: list it in one line after the verdict. It never blocks `APPROVED_FOR_HUMAN` or triggers another round.
 
 ## Finding Format (Required for Every Finding)

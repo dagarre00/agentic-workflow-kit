@@ -14,12 +14,12 @@ These apply in every tool (Antigravity, Claude Code, Codex).
 
 ## Commands
 - Tests, builds and other noisy commands: `node scripts/run-quiet.mjs <label> -- <command>`
-- Start a branch: `git checkout -b <type>/<slug>`, or `node scripts/worktree.mjs new <type>/<slug>` to work on several at once (no need to read the script). After the merge: `node scripts/worktree.mjs cleanup <branch>`
+- Start a branch: `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`. Or `node scripts/worktree.mjs new <type>/<slug>` to work on several at once (no need to read the script). After the merge: `node scripts/worktree.mjs cleanup <branch>`
 - Check the docs: `node scripts/wiki-lint.mjs`. Check the setup: `node scripts/doctor.mjs`
 
 ## Where things are
 Open only the 1–3 pages the task needs.
-- `docs/wiki/architecture/overview.md`: which files own what. Open it first when you don't know where to look.
+- `docs/wiki/architecture/overview.md`: which files own what. Open it first when you don't know where to look. If it isn't filled in, search the code.
 - `docs/CONTEXT.md`: which page to open for which task. `docs/wiki/index.md`: everything documented.
 - `docs/wiki/testing-strategy.md`: this project's test commands.
 - `docs/wiki/todo.md` and `log.md`: tracking. Skip them unless you are updating them or closing a pull request.

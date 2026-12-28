@@ -59,7 +59,7 @@ The guard is there to catch mistakes. It won't stop an agent or a person who is 
 | The kit | 10% to 51% more |
 | The kit, told to follow every rule | 128% to 210% more |
 
-Every setup completed the tasks, so the extra cost bought no better results on them. Since then, the always-loaded text was cut from about 2,900 tokens to about 900 (measured with Claude; ~630–870 tokens in installed projects), and the four largest on-demand skills were trimmed by ~42%–51% (bringing all 8 skills combined from ~6,150 to ~4,350 tokens). The full multi-session comparison hasn't been repeated yet, and live end-to-end sessions haven't been measured in Antigravity or Codex.
+Every setup completed the tasks, so the extra cost bought no better results on them. Since then, the always-loaded text was cut from about 2,900 tokens to about 900 (measured with Claude; ~630–870 tokens in installed projects), and the four largest on-demand skills were trimmed by ~42%–51% (bringing all 8 skills combined from ~6,150 to ~4,350 tokens). Those counts predate later additions: `AGENTS.md` has since grown by about 0.8 KB, and the skills by about 10% combined. The full multi-session comparison hasn't been repeated yet, and live end-to-end sessions haven't been measured in Antigravity or Codex.
 
 One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 tokens to 26 (and the kit's own 41-test suite from 2,433 to 16 tokens, 99.3% saved), and a failing 400-test run with JS `Error:`/`TypeError:` failures from 7,651 tokens to 602 (92.1% saved) while preserving early error lines. Use the kit for its shared workflow, safety checks, and quiet runner savings on test-heavy tasks.
 
