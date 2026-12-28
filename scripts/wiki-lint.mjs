@@ -41,6 +41,7 @@ const indexText = fs.existsSync(indexFile) ? fs.readFileSync(indexFile, "utf8") 
 if (!fs.existsSync(indexFile)) errors.push("Missing docs/wiki/index.md catalog.");
 
 const REQUIRED_KEYS = ["type", "status", "verified", "stale_after"];
+const VALID_STATUSES = new Set(["draft", "active", "superseded", "deprecated"]);
 const LINK_RE = /\[[^\]]+\]\(([^)]+)\)/g;
 
 const todayMs = Date.UTC(
@@ -108,6 +109,9 @@ for (const md of wikiFiles) {
   } else {
     for (const key of REQUIRED_KEYS) {
       if (!fm[key]) errors.push(`${relFromRoot}: missing required OKF key '${key}'.`);
+    }
+    if (fm.status && !VALID_STATUSES.has(fm.status)) {
+      errors.push(`${relFromRoot}: invalid status '${fm.status}' (use ${[...VALID_STATUSES].join(", ")}).`);
     }
     let validDateMs = null;
     if (fm.verified) {

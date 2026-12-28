@@ -18,15 +18,16 @@ A person approves and merges every pull request. Everything before and after tha
 If a layer blocks you, don't look for another way to run the same thing. Tell the user.
 
 ## 1. Start
-```bash
-node scripts/worktree.mjs new <type>/<slug>   # feat, fix, refactor, docs, chore, test or ci
-```
-Work in the folder it prints. Aim for under 400 changed lines per pull request.
+`<type>` is feat, fix, refactor, docs, chore, test or ci. Always start from the latest `main`, not from another branch.
+- **One branch at a time:** `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`
+- **Parallel branches:** `node scripts/worktree.mjs new <type>/<slug>`, then work in the folder it prints.
+
+Aim for under 400 changed lines per pull request.
 
 ## 2. Commit
 - Use `<type>(<scope>): <imperative summary>`, for example `fix(auth): reject expired tokens`.
 - Stage named files, not `git add -A`.
-- Before pushing, run the project's tests, lint and type checks through `node scripts/run-quiet.mjs`, and `node scripts/wiki-lint.mjs` if docs changed.
+- While working, run the targeted tests for what you changed. Before opening a pull request, run the full suite, lint and type checks. Always use `node scripts/run-quiet.mjs`, plus `node scripts/wiki-lint.mjs` if docs changed.
 
 ## 3. Push
 ```bash
@@ -42,6 +43,7 @@ git push -u origin HEAD          # after a rebase of a pushed branch: git push -
 5. When checks pass, tell the user it is ready, what changed and what you didn't check.
 
 ## 5. Clean up after the merge
+If the branch is checked out in the main folder, switch that folder to `main` first.
 ```bash
 node scripts/worktree.mjs cleanup <type>/<slug>
 ```

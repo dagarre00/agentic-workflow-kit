@@ -958,6 +958,27 @@ describe("wiki-lint and harvest-debt", () => {
     }
   });
 
+  test("wiki-lint accepts only the documented status values", () => {
+    const dir = repo();
+    const today = new Date().toISOString().slice(0, 10);
+    const lint = (status) => {
+      write(dir, "docs/wiki/index.md", `---\ntype: index\nstatus: ${status}\nverified: ${today}\nstale_after: 30d\n---\n# Index\n`);
+      return node("scripts/wiki-lint.mjs", [], dir);
+    };
+    for (const status of ["draft", "active", "superseded", "deprecated", '"active"']) {
+      const res = lint(status);
+      assert.equal(res.status, 0, `${status}: ${res.stderr}`);
+    }
+    for (const status of ["published", "Active"]) {
+      const res = lint(status);
+      assert.equal(res.status, 1, status);
+      assert.ok(res.stderr.includes(`docs/wiki/index.md: invalid status '${status}'`), res.stderr);
+    }
+    const blank = lint("");
+    assert.equal(blank.status, 1);
+    assert.match(blank.stderr, /missing required OKF key 'status'/);
+  });
+
   test("harvest-debt preserves $& and $$ in shortcut comments and skips lockfiles", () => {
     const dir = repo();
     write(

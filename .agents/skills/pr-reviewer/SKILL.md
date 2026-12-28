@@ -18,16 +18,17 @@ Run this in a fresh subagent if your tool has them, so the author's reasoning do
 
 ## Review Checklist (Read Touched Code, Not Just the Diff)
 
-1. **Correctness & Edge Cases:** Off-by-ones, null/empty handling, race conditions, partial failure / data corruption, broken callers or exports.
-2. **Security & Trust Boundaries:** Authz/authn bypass, SQL/command/template injection, path traversal, SSRF, XSS, unvalidated external input, leaked secrets or raw values in `docs/wiki/deployment/inventory.md`.
+1. **Correctness & Edge Cases:** Off-by-ones, null/empty handling, race conditions, partial failure / data corruption, broken callers or exports, missing/blank/null data that silently disables a check, mutable runtime state kept in Git where PR approval would block app writes.
+2. **Security & Trust Boundaries:** Authz/authn bypass, SQL/command/template injection, path traversal, SSRF, XSS, unvalidated external input, leaked secrets or raw values in `docs/wiki/deployment/inventory.md`, fail-open defaults on missing or unknown context, allowlist/denylist mix-ups that loosen a rule meant to tighten, local paths, PII or internal details sent to external APIs or LLMs.
 3. **Real Load & Performance:** Unbounded queries/loops, N+1 calls, missing timeouts/pagination, memory growth, blocking I/O on hot paths.
-4. **Test Coverage (Ponytail Rule):** Every new non-trivial branch, loop, parser, money, or security path MUST have a focused test that actually asserts behavior (not tautological mocks).
+4. **Test Coverage (Ponytail Rule):** Every new non-trivial branch, loop, parser, money, or security path MUST have a focused test that actually asserts behavior (not tautological mocks). Flag syntax-only verification, untested missing/null/blank branches, and tests that check only self-written mocks or schemas instead of real contracts or fixtures.
 5. **Ponytail Bloat Check:** Flag speculative abstractions, unused config flags, unneeded new dependencies, duplicated helpers, or code that could be replaced by an existing codebase/stdlib primitive.
-6. **Wiki & Ops Sync:** If env vars, services, DB schema, API contracts, or tasks changed, verify `docs/wiki/deployment/inventory.md`, `architecture/`, `todo.md`, `index.md`, and `log.md` were updated and `node scripts/wiki-lint.mjs` passes.
+6. **Wiki & Ops Sync:** If env vars, services, DB schema, or API contracts changed, verify `docs/wiki/deployment/inventory.md` and `architecture/` match the code. If docs changed, `node scripts/wiki-lint.mjs` must pass. Factual drift or a failing lint is `MAJOR`.
+   Doc bookkeeping (story checkboxes, `log.md`, `todo.md`) is **not** a finding: list it in one line after the verdict. It never blocks `APPROVED_FOR_HUMAN` or triggers another round.
 
 ## Finding Format (Required for Every Finding)
 Report ONLY real, actionable issues—zero style nitpicking or praise filler. For each finding:
-- **Severity:** `CRITICAL` (security/data-loss/crash) | `MAJOR` (bug/missing risky-logic test/contract break) | `CUT` (unnecessary code/bloat)
+- **Severity:** `CRITICAL` (security/data-loss/crash) | `MAJOR` (bug/missing risky-logic test/contract break/factual doc drift) | `CUT` (unnecessary code/bloat)
 - **Location:** `path/to/file:L42-L58`
 - **What the code does:** 1 sentence.
 - **What goes wrong:** Concrete failure mode.

@@ -4,6 +4,7 @@
 
 ## Verification Evidence (Quiet Outputs)
 - [ ] Lint & typecheck passed
+- [ ] Full test suite passed
 - [ ] Focused tests added for every new non-trivial branch / security boundary
 - [ ] `node scripts/wiki-lint.mjs` passed
 - [ ] `pr-reviewer` rounds: `1` (up to 3 for risky changes) — Verdict: `APPROVED_FOR_HUMAN`

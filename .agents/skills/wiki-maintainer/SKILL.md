@@ -16,6 +16,7 @@ Keep `docs/` a progressive-disclosure knowledge base verified by `node scripts/w
    `type`, `status` (`draft|active|superseded|deprecated`), `sources: ["raw/..."]`, `verified: YYYY-MM-DD`, `stale_after: 90d`.
 5. **Zero secret values in `docs/wiki/deployment/inventory.md`:** list names, environments, vault paths, owners, and rotation only.
 6. **Immutable active ADRs:** never rewrite an accepted ADR; add `ADR-NNNN-<slug>.md` and mark the old one `status: superseded` with a forward link.
+7. **Evidence only:** cite only standards and sources present in the codebase or `docs/raw/`. Mark example placeholders clearly so nobody copies them verbatim into a real spec.
 
 ## Operations
 - **Ingest raw source:** verify file in `docs/raw/<category>/` → update impacted `docs/wiki/` pages citing `sources:` and today's `verified:` → update `index.md` → append `## [YYYY-MM-DD] ingest | <title> -> <pages>` to `log.md`.
