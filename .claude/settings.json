@@ -17,17 +17,6 @@
           }
         ]
       }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.agents/hooks/context_watchdog.mjs\"",
-            "timeout": 5
-          }
-        ]
-      }
     ]
   }
 }

@@ -2,8 +2,6 @@
 type: testing
 status: active
 sources: []
-verified: 2026-12-27
-stale_after: 90d
 ---
 
 # Testing Strategy & Quiet Verification Commands
@@ -15,7 +13,7 @@ stale_after: 90d
 - **Full suite:** shared code, cross-cutting changes, security boundaries, and before opening a PR.
 
 ## Stack-Specific Quiet Command Reference
-Replace/prune for this project's active stack during `workflow-bootstrap`:
+Replace/prune for this project's active stack during setup:
 
 ### TypeScript / React / Next.js / Node
 - **Typecheck:** `node scripts/run-quiet.mjs tsc -- npx tsc --noEmit --pretty false`
@@ -34,9 +32,8 @@ Replace/prune for this project's active stack during `workflow-bootstrap`:
 - **Wiki Health:** `node scripts/wiki-lint.mjs`
 - **Harness & Hook Self-Test:** `node scripts/doctor.mjs`
 - **Kit Tests (after changing hooks or scripts):** `node scripts/run-quiet.mjs kit -- node --test .agents/tests/kit.test.mjs`
-- **Debt Ledger Refresh:** `node scripts/harvest-debt.mjs`
 
-## Ponytail Test Policy
+## Test Policy
 - Every non-trivial branch, loop, parser, financial calculation, or security/authz boundary MUST ship with a focused test.
 - Prefer real assertions over mock-heavy tautologies.
 - Syntax or parse checks alone don't verify behavior. Test against real or representative inputs, including missing, blank and null values.

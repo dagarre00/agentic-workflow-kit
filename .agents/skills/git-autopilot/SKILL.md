@@ -22,7 +22,7 @@ If a layer blocks you, don't look for another way to run the same thing. Tell th
 - **One branch at a time:** `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`
 - **Parallel branches:** `node scripts/worktree.mjs new <type>/<slug>`, then work in the folder it prints.
 
-Aim for under 400 changed lines per pull request.
+Track tasks in GitHub Issues, and link the issue in the pull request. Aim for under 400 changed lines per pull request.
 
 ## 2. Commit
 - Use `<type>(<scope>): <imperative summary>`, for example `fix(auth): reject expired tokens`.

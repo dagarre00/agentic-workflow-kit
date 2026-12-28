@@ -52,7 +52,6 @@ const HARNESSES = [
     name: "Claude Code",
     file: ".claude/settings.json",
     groups: (config) => config.hooks?.PreToolUse ?? [],
-    watchdogHooks: (config) => (config.hooks?.UserPromptSubmit ?? []).flatMap((g) => g.hooks ?? []),
     tools: {
       Bash: SHELL_ARGS,
       PowerShell: SHELL_ARGS,
@@ -69,7 +68,6 @@ const HARNESSES = [
     name: "Codex",
     file: ".codex/hooks.json",
     groups: (config) => config.hooks?.PreToolUse ?? [],
-    watchdogHooks: (config) => (config.hooks?.UserPromptSubmit ?? []).flatMap((g) => g.hooks ?? []),
     tools: { Bash: SHELL_ARGS, apply_patch: { command: "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch" } },
     payload: (name, args) => ({ tool_name: name, tool_input: args, cwd: root }),
     options: { shell: true },
@@ -85,27 +83,6 @@ function guardBlocks(harness, tool, args) {
     const res = run(command, [], { ...harness.options, input: JSON.stringify(harness.payload(tool, args)) });
     try {
       return harness.decision(JSON.parse(res.stdout)) === "deny";
-    } catch {
-      return false;
-    }
-  });
-}
-
-function watchdogFires(harness, id) {
-  const config = JSON.parse(fs.readFileSync(inRoot(harness.file), "utf8"));
-  const handlers = harness.watchdogHooks
-    ? harness.watchdogHooks(config)
-    : Object.values(config).filter((h) => h.enabled !== false).flatMap((h) => h.PreInvocation ?? []);
-  const isAgy = harness.name === "Antigravity";
-  const payload = isAgy
-    ? { hookEventName: "PreInvocation", conversationId: id, workspacePaths: [root], invocationNum: 0, initialNumSteps: 40 }
-    : { session_id: id, hook_event_name: "UserPromptSubmit" };
-  return handlers.some((h) => {
-    const command = (isWin && h.commandWindows) || h.command;
-    const res = run(command, [], { ...harness.options, input: JSON.stringify(payload) });
-    try {
-      const out = JSON.parse(res.stdout);
-      return isAgy ? Array.isArray(out.injectSteps) && out.injectSteps.length > 0 : Boolean(out.hookSpecificOutput?.additionalContext);
     } catch {
       return false;
     }
@@ -135,26 +112,6 @@ for (const harness of HARNESSES) {
 }
 const agy = HARNESSES[0];
 check(!guardBlocks(agy, "run_command", { CommandLine: "git status" }), "Ordinary commands are allowed");
-
-// Test context_watchdog via each harness's configured hook, cleaning up temporary state entries afterward.
-const wdFile = inRoot(".tmp", "watchdog_state.json");
-const wdExisted = fs.existsSync(wdFile);
-const wdPrior = wdExisted ? fs.readFileSync(wdFile, "utf8") : null;
-const wdIds = HARNESSES.map((h) => `doctor-${h.name.toLowerCase().replace(/\W+/g, "")}-${process.pid}`);
-try {
-  let wdState = {};
-  if (wdPrior) {
-    try { wdState = JSON.parse(wdPrior) || {}; } catch { wdState = {}; }
-  }
-  for (let i = 1; i < wdIds.length; i++) wdState[wdIds[i]] = { turns: 11, reminded: 0 };
-  fs.mkdirSync(path.dirname(wdFile), { recursive: true });
-  fs.writeFileSync(wdFile, JSON.stringify(wdState));
-  const missedWd = HARNESSES.filter((h, i) => fs.existsSync(inRoot(h.file)) && !watchdogFires(h, wdIds[i])).map((h) => h.name);
-  check(!missedWd.length, `Context watchdog triggers in all harnesses${missedWd.length ? ` (failed: ${missedWd.join(", ")})` : ""}`, "Check context_watchdog.mjs configuration in harness hook files.");
-} finally {
-  if (wdPrior !== null) fs.writeFileSync(wdFile, wdPrior);
-  else fs.rmSync(wdFile, { force: true });
-}
 
 console.log("Git hooks");
 const hooksPath = run("git", ["config", "core.hooksPath"]).stdout.trim();
@@ -210,7 +167,7 @@ const broken = skills.filter((name) => {
   return !fs.existsSync(file) || !fs.existsSync(linked) || !new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`).test(fs.readFileSync(file, "utf8"));
 });
 check(skills.length > 0 && !broken.length, `Every tool can load the ${skills.length} skills${broken.length ? ` (broken: ${broken.join(", ")})` : ""}`, "Run: node scripts/init-workflow.mjs");
-const scripts = ["harvest-debt", "init-workflow", "protect-main", "run-quiet", "scan-secrets", "wiki-lint", "worktree", "lib/link-skills"];
+const scripts = ["init-workflow", "protect-main", "run-quiet", "scan-secrets", "wiki-lint", "worktree", "lib/link-skills"];
 const badScripts = scripts.filter((s) => run(process.execPath, ["--check", inRoot("scripts", `${s}.mjs`)]).status !== 0);
 check(!badScripts.length, `Scripts are present${badScripts.length ? ` (missing or broken: ${badScripts.join(", ")})` : ""}`);
 check(findSecret("password: correct-horse-battery-staple", "docs/wiki/deployment/inventory.md") !== null, "Secret values in inventory.md are recognised");

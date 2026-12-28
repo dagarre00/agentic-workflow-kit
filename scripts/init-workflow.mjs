@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { linkSkills } from "./lib/link-skills.mjs";
+import { linkSkills, pruneLinks } from "./lib/link-skills.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const flags = process.argv.slice(2);
@@ -39,6 +39,7 @@ function linkGlobally() {
   for (const dir of [".agents/skills", ".claude/skills", ".gemini/config/skills"]) {
     const target = path.join(os.homedir(), dir);
     fs.mkdirSync(target, { recursive: true });
+    pruneLinks(target, path.join(root, ".agents", "skills"));
     for (const entry of fs.readdirSync(path.join(root, ".agents", "skills"), { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const name = entry.name;

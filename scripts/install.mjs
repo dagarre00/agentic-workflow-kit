@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Adds or upgrades the kit in an existing project. Updates files the project never edited, merges shared configs,
- * and leaves customized files alone.
+ * removes unedited files the kit no longer has, and leaves customized files alone. An upgrade never touches docs/wiki.
  * Usage: node scripts/install.mjs <project-folder> [--dry-run]
  */
 import crypto from "node:crypto";
@@ -31,7 +31,7 @@ const listed = spawnSync("git", ["ls-files", "-z"], { cwd: kit, encoding: "utf8"
 if (listed.status !== 0) stop("ERROR: run this from a Git clone of the kit.");
 
 const kitCommit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: kit, encoding: "utf8", windowsHide: true }).stdout?.trim() || null;
-const done = { added: [], updated: [], merged: [], unchanged: [], yours: [] };
+const done = { added: [], updated: [], merged: [], unchanged: [], removed: [], yours: [] };
 const read = (file) => fs.readFileSync(file, "utf8");
 const normalizeEol = (text) => text.replace(/\r\n/g, "\n");
 const stripKitOnly = (text) => `${normalizeEol(text).replace(/\n?<!-- kit-only:start -->[\s\S]*?<!-- kit-only:end -->\n?/g, "\n").trimEnd()}\n`;
@@ -97,6 +97,16 @@ if (fs.existsSync(manifestPath)) {
 const kitHistory = loadKitHistoryBlobs();
 const nextManifestFiles = { ...(prevManifest?.files || {}) };
 
+function isUnedited(rel) {
+  const buf = fs.readFileSync(path.join(target, rel));
+  return prevManifest?.files?.[rel] === hashBuffer(buf) || matchesKitHistory(rel, buf, kitHistory);
+}
+const inTarget = (rel) => fs.lstatSync(path.join(target, rel), { throwIfNoEntry: false });
+const isUpgrade = Boolean(prevManifest) || ["mjs", "py"].some((ext) => inTarget(`.agents/hooks/pre_tool_use.${ext}`));
+const keepReminder = ["mjs", "py"].map((ext) => `.agents/hooks/context_watchdog.${ext}`).some((rel) => inTarget(rel) && !isUnedited(rel));
+// After the first install the wiki belongs to the project, so an upgrade must not add, change or remove its pages.
+const wikiIsTheirs = isUpgrade && Boolean(inTarget("docs/wiki/index.md"));
+
 function write(rel, text) {
   if (dryRun) return;
   fs.mkdirSync(path.dirname(path.join(target, rel)), { recursive: true });
@@ -156,6 +166,24 @@ function mergeHookArray(theirs, ours) {
   return out;
 }
 
+/** Drops the retired context reminder from a map of hook events, unless the project customized that script. */
+function withoutReminder(events) {
+  const isReminder = (hook) => kitHookId(hook?.command) === "context_watchdog";
+  const out = {};
+  for (const [event, groups] of Object.entries(events ?? {})) {
+    if (keepReminder || !Array.isArray(groups) || !groups.some((g) => isReminder(g) || g?.hooks?.some?.(isReminder))) {
+      out[event] = groups;
+      continue;
+    }
+    const kept = groups
+      .filter((g) => !isReminder(g))
+      .map((g) => (g?.hooks?.some?.(isReminder) ? { ...g, hooks: g.hooks.filter((h) => !isReminder(h)) } : g))
+      .filter((g) => !Array.isArray(g?.hooks) || g.hooks.length);
+    if (kept.length) out[event] = kept;
+  }
+  return out;
+}
+
 /** Adds missing keys and list items. Replaces the kit's own hook entries in place instead of duplicating them. */
 function mergeJson(theirs, ours) {
   if (Array.isArray(theirs) && Array.isArray(ours)) {
@@ -173,10 +201,10 @@ function mergeJson(theirs, ours) {
 function mergeClaudeSettings(theirsText, oursText) {
   const theirs = JSON.parse(theirsText);
   const ours = JSON.parse(oursText);
-  const isUpgrade = Boolean(prevManifest) || Boolean(kitHookId(theirs));
-  const merged = mergeJson(theirs, ours);
+  const hadKit = Boolean(prevManifest) || Boolean(kitHookId(theirs));
+  const merged = mergeJson(theirs.hooks ? { ...theirs, hooks: withoutReminder(theirs.hooks) } : theirs, ours);
   // Earlier kit versions put Read(./.env.*) in deny, which blocks .env.example and fails kit tests.
-  if (isUpgrade && Array.isArray(merged.permissions?.deny)) {
+  if (hadKit && Array.isArray(merged.permissions?.deny)) {
     merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => r !== "Read(./.env.*)") };
   }
   return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
@@ -190,6 +218,12 @@ function mergeAgyHooks(theirsText, oursText) {
     if (!("workflow-guard" in base)) base["workflow-guard"] = base["workflow-guard-and-rtk"];
     delete base["workflow-guard-and-rtk"];
   }
+  for (const [name, entry] of Object.entries(base)) {
+    const rest = withoutReminder(entry);
+    if (Object.keys(rest).length === Object.keys(entry ?? {}).length) base[name] = rest;
+    else if (Object.keys(rest).some((key) => key !== "enabled")) base[name] = rest;
+    else delete base[name];
+  }
   const merged = mergeJson(base, ours);
   return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
 }
@@ -197,7 +231,7 @@ function mergeAgyHooks(theirsText, oursText) {
 function mergeCodexHooks(theirsText, oursText) {
   const theirs = JSON.parse(theirsText);
   const ours = JSON.parse(oursText);
-  const merged = mergeJson(theirs, ours);
+  const merged = mergeJson(theirs.hooks ? { ...theirs, hooks: withoutReminder(theirs.hooks) } : theirs, ours);
   return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
 }
 
@@ -257,7 +291,10 @@ const MERGERS = {
 
 const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|\.agents\/kit-manifest\.json|docs\/raw\/interviews\/\d.*|docs\/wiki\/decisions\/ADR-\d+.*\.md)$/;
 
-for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && fs.existsSync(path.join(kit, f)))) {
+const kitFiles = listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && fs.existsSync(path.join(kit, f)));
+const configTexts = [];
+for (const rel of kitFiles) {
+  if (wikiIsTheirs && rel.startsWith("docs/wiki/")) continue;
   const from = path.join(kit, rel);
   const to = path.join(target, rel);
   const toStat = fs.lstatSync(to, { throwIfNoEntry: false });
@@ -293,18 +330,20 @@ for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && 
   } else if (MERGERS[rel]) {
     try {
       const merged = MERGERS[rel](read(to), read(from));
+      configTexts.push(merged);
       if (merged === read(to)) done.unchanged.push(rel);
       else {
         write(rel, merged);
-        if (rel === "AGENTS.md" && normalizeEol(merged) === normalizeEol(installedBuf.toString("utf8"))) {
+        if (normalizeEol(merged) === normalizeEol(installedBuf.toString("utf8"))) {
           nextManifestFiles[rel] = installedHash;
         }
         done.merged.push(rel);
       }
     } catch (error) {
+      configTexts.push(read(to));
       done.yours.push(`${rel} (couldn't merge: ${error.message})`);
     }
-  } else if (prevManifest?.files?.[rel] === targetHash || matchesKitHistory(rel, targetBuf, kitHistory)) {
+  } else if (isUnedited(rel)) {
     if (!dryRun) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
@@ -314,6 +353,31 @@ for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && 
   } else {
     done.yours.push(rel);
   }
+}
+
+/** Tooling files that earlier kits installed and this one doesn't have. A skill goes or stays as a whole folder. */
+const retired = new Map();
+for (const rel of new Set([...Object.keys(prevManifest?.files ?? {}), ...kitHistory.keys()])) {
+  // The manifest is a file in the project, so accept only plain paths inside the kit's own folders.
+  if (!/^(\.agents|scripts)\//.test(rel) || rel.split(/[\\/]/).includes("..") || fs.existsSync(path.join(kit, rel)) || !inTarget(rel)?.isFile()) continue;
+  const unit = /^\.agents\/skills\/[^/]+/.exec(rel)?.[0] ?? rel;
+  retired.set(unit, [...(retired.get(unit) ?? []), rel]);
+}
+for (const [unit, files] of retired) {
+  const dir = path.join(target, unit);
+  const onDisk = files[0] === unit ? files : fs.readdirSync(dir, { recursive: true }).map((name) => `${unit}/${name.replace(/\\/g, "/")}`).filter((rel) => !inTarget(rel).isDirectory());
+  const skillGone = files[0] !== unit && !fs.existsSync(path.join(kit, unit, "SKILL.md"));
+  const inUse = configTexts.some((text) => text.includes(path.basename(unit)));
+  if (inUse || (skillGone && onDisk.some((rel) => !files.includes(rel))) || !files.every(isUnedited)) {
+    done.yours.push(`${unit} (no longer part of the kit, but yours is edited or still in use)`);
+    continue;
+  }
+  if (!dryRun) {
+    for (const rel of files) fs.rmSync(path.join(target, rel));
+    if (skillGone) fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const rel of files) delete nextManifestFiles[rel];
+  done.removed.push(unit);
 }
 
 const sortedFiles = Object.fromEntries(Object.entries(nextManifestFiles).sort(([a], [b]) => a.localeCompare(b)));
@@ -327,6 +391,7 @@ if (done.updated.length) parts.push(`${dryRun ? "Would update" : "Updated"} ${do
 parts.push(`Already there: ${done.unchanged.length}.`);
 console.log(parts.join(" "));
 if (done.merged.length) console.log(`${dryRun ? "Would merge into" : "Merged into"}: ${done.merged.join(", ")}`);
+if (done.removed.length) console.log(`${dryRun ? "Would remove" : "Removed"} (no longer part of the kit): ${done.removed.join(", ")}`);
 if (done.yours.length) {
   console.log(`Left alone because yours is different (compare with ${kit}):`);
   for (const f of done.yours) console.log(`  ${f}`);

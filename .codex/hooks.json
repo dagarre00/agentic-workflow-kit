@@ -1,5 +1,5 @@
 {
-  "description": "Calls the shared guard and context reminder in .agents/hooks/.",
+  "description": "Calls the shared guard in .agents/hooks/.",
   "hooks": {
     "PreToolUse": [
       {
@@ -11,18 +11,6 @@
             "commandWindows": "powershell -NoProfile -Command \"$r=(git rev-parse --show-toplevel); node (Join-Path $r '.agents/hooks/pre_tool_use.mjs')\"",
             "timeout": 10,
             "statusMessage": "Checking against workflow rules"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/.agents/hooks/context_watchdog.mjs\"",
-            "commandWindows": "powershell -NoProfile -Command \"$r=(git rev-parse --show-toplevel); node (Join-Path $r '.agents/hooks/context_watchdog.mjs')\"",
-            "timeout": 5
           }
         ]
       }

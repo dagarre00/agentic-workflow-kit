@@ -13,15 +13,5 @@
         ]
       }
     ]
-  },
-  "context-pressure-watchdog": {
-    "enabled": true,
-    "PreInvocation": [
-      {
-        "type": "command",
-        "command": "node ./hooks/context_watchdog.mjs",
-        "timeout": 5
-      }
-    ]
   }
 }

@@ -16,6 +16,15 @@ function removeLink(at) {
   }
 }
 
+/** Removes links in `dir` that point at skills no longer in `shared`. */
+export function pruneLinks(dir, shared) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const at = path.join(dir, entry.name);
+    if (!entry.isSymbolicLink() || fs.existsSync(at)) continue;
+    if (path.dirname(path.resolve(dir, fs.readlinkSync(at))) === path.resolve(shared)) removeLink(at);
+  }
+}
+
 function excludeIfUntracked(root, rel) {
   const tracked = spawnSync("git", ["ls-files", "--error-unmatch", rel], { cwd: root, windowsHide: true }).status === 0;
   if (tracked) {
@@ -46,6 +55,7 @@ export function linkSkills(root) {
   if (stat?.isDirectory()) {
     // The project already has Claude skills. Add ours next to them.
     const conflicts = [];
+    pruneLinks(at, shared);
     for (const entry of fs.readdirSync(shared, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const name = entry.name;

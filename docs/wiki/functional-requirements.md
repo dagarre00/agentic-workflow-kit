@@ -2,8 +2,6 @@
 type: requirement
 status: draft
 sources: []
-verified: 2026-12-27
-stale_after: 60d
 ---
 
 # Functional Requirements

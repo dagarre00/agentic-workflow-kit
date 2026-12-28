@@ -289,18 +289,6 @@ describe("agent guard", () => {
   });
 });
 
-test("context reminder: once per milestone, in each tool's format", () => {
-  const dir = path.join(temp, "watchdog");
-  fs.cpSync(path.join(kit, ".agents", "hooks"), path.join(dir, ".agents", "hooks"), { recursive: true });
-  const send = (payload) => run(process.execPath, [path.join(dir, ".agents/hooks/context_watchdog.mjs")], dir, { input: JSON.stringify(payload) }).stdout;
-  const agy = (steps, invocationNum = 0) => JSON.parse(send({ conversationId: "a", workspacePaths: [dir], invocationNum, initialNumSteps: steps })).injectSteps.length;
-  assert.deepEqual([agy(10), agy(45, 3), agy(45), agy(50), agy(81)], [0, 0, 1, 0, 1]);
-  const turns = Array.from({ length: 13 }, () => send({ session_id: "c", hook_event_name: "UserPromptSubmit" }));
-  assert.deepEqual(turns.map(Boolean).indexOf(true), 11);
-  assert.equal(turns.filter(Boolean).length, 1);
-  assert.equal(JSON.parse(turns[11]).hookSpecificOutput.hookEventName, "UserPromptSubmit");
-});
-
 describe("secret check", () => {
   const scan = (dir, ...args) => node("scripts/scan-secrets.mjs", args.length ? args : ["--staged"], dir);
 
@@ -798,6 +786,71 @@ describe("installer", () => {
     assert.match(up.stdout, /Updated 1 unedited kit file/);
     assert.equal(read("scripts/doctor.sh"), fs.readFileSync(path.join(kit, "scripts/doctor.sh"), "utf8"));
   });
+  test("removes unedited files and hooks the kit no longer has, and keeps edited ones and the project's wiki", () => {
+    // The files of the last kit version that still had the context reminder and eight skills.
+    const old = { reminder: "// old reminder\n", skill: "---\nname: context-hygiene\n---\n", picker: "---\nname: ui-option-picker\n---\n", harvest: "// old harvester\n" };
+    const hash = (text) => `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
+    const reminder = (prefix) => ({ type: "command", command: `node ${prefix}hooks/context_watchdog.mjs`, timeout: 5 });
+    function oldProject() {
+      const dir = repo();
+      write(dir, ".agents/hooks/context_watchdog.mjs", old.reminder);
+      write(dir, ".agents/skills/context-hygiene/SKILL.md", old.skill);
+      write(dir, ".agents/skills/ui-option-picker/SKILL.md", old.picker);
+      write(dir, ".agents/skills/ui-option-picker/my-notes.md", "mine\n");
+      write(dir, ".agents/skills/my-skill/SKILL.md", "---\nname: my-skill\n---\n");
+      write(dir, "scripts/harvest-debt.mjs", old.harvest);
+      write(dir, "scripts/mine.mjs", "// mine\n");
+      write(dir, "docs/wiki/index.md", "---\ntype: index\nstatus: active\n---\n[log](./log.md)\n");
+      write(dir, "docs/wiki/log.md", "---\ntype: log\nstatus: active\n---\n");
+      write(dir, ".agents/kit-manifest.json", JSON.stringify({ schema: 1, files: {
+        ".agents/hooks/context_watchdog.mjs": hash(old.reminder), ".agents/skills/context-hygiene/SKILL.md": hash(old.skill),
+        ".agents/skills/ui-option-picker/SKILL.md": hash(old.picker), "scripts/harvest-debt.mjs": hash(old.harvest),
+        "scripts/../README.md": hash("hello\n"),
+      } }));
+      write(dir, ".agents/hooks.json", JSON.stringify({ "context-pressure-watchdog": { enabled: true, PreInvocation: [reminder("./")] }, mine: { enabled: false } }));
+      write(dir, ".claude/settings.json", JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [reminder(".agents/"), { type: "command", command: "echo mine" }] }] } }));
+      write(dir, ".codex/hooks.json", JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [reminder(".agents/")] }] } }));
+      return dir;
+    }
+    const has = (dir, f) => fs.existsSync(path.join(dir, f));
+    const json = (dir, f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+
+    const dir = oldProject();
+    assert.match(install(dir, "--dry-run").stdout, /Would remove .*context-hygiene/);
+    assert.ok(has(dir, "scripts/harvest-debt.mjs"), "a dry run removes nothing");
+    const res = install(dir);
+    assert.equal(res.status, 0, res.stderr);
+    for (const f of [".agents/hooks/context_watchdog.mjs", ".agents/skills/context-hygiene", "scripts/harvest-debt.mjs"]) assert.ok(!has(dir, f), f);
+    for (const f of [".agents/skills/ui-option-picker/SKILL.md", ".agents/skills/ui-option-picker/my-notes.md", ".agents/skills/my-skill/SKILL.md", "scripts/mine.mjs", "docs/wiki/log.md", "README.md"]) assert.ok(has(dir, f), f);
+    assert.ok(!has(dir, "docs/wiki/glossary.md"), "an upgrade adds no wiki pages");
+    assert.deepEqual(Object.keys(json(dir, ".agents/hooks.json")).sort(), ["mine", "workflow-guard"]);
+    assert.deepEqual(json(dir, ".claude/settings.json").hooks.UserPromptSubmit, [{ hooks: [{ type: "command", command: "echo mine" }] }]);
+    assert.deepEqual(Object.keys(json(dir, ".codex/hooks.json").hooks), ["PreToolUse"]);
+    const init = run(process.execPath, [path.join(dir, "scripts/init-workflow.mjs")], dir);
+    assert.equal(init.status, 0, init.stdout + init.stderr);
+
+    // When a cleaned-up config ends up identical to the kit's, its new hash is recorded in the same run.
+    const manifest = () => fs.readFileSync(path.join(dir, ".agents/kit-manifest.json"), "utf8");
+    const hooks = json(kit, ".agents/hooks.json");
+    write(dir, ".agents/hooks.json", JSON.stringify({ ...hooks, "context-pressure-watchdog": { enabled: true, PreInvocation: [reminder("./")] } }));
+    install(dir);
+    const recorded = manifest();
+    install(dir);
+    assert.equal(manifest(), recorded, "a second run changes nothing");
+
+    // An edited reminder stays, and so do the hooks that call it.
+    const edited = oldProject();
+    write(edited, ".agents/hooks/context_watchdog.mjs", "// my reminder\n");
+    assert.equal(install(edited).status, 0);
+    assert.ok(has(edited, ".agents/hooks/context_watchdog.mjs"));
+    assert.ok(json(edited, ".agents/hooks.json")["context-pressure-watchdog"]);
+
+    // So does an unedited one that a settings file the installer can't read still calls.
+    const unreadable = oldProject();
+    write(unreadable, ".claude/settings.json", '{ // comment\n "x": "context_watchdog.mjs" }');
+    assert.equal(install(unreadable).status, 0);
+    assert.ok(has(unreadable, ".agents/hooks/context_watchdog.mjs"));
+  });
   test("does not write through CLAUDE.md symlink to AGENTS.md and doctor accepts symlink", { skip: isWin && "symlink needs dev mode" }, () => {
     const dir = repo();
     write(dir, "AGENTS.md", "# Project rules\n");
@@ -862,7 +915,6 @@ describe("setup and doctor", () => {
     "Antigravity active read_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|read_file", "")),
     "Antigravity legacy view_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|view_file", "")),
     "Claude Code hooks removed": (d) => write(d, ".claude/settings.json", "{}"),
-    "context watchdog broken": (d) => write(d, ".agents/hooks/context_watchdog.mjs", "syntax error"),
     "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
     "guard broken": (d) => write(d, ".agents/hooks/lib/commands.mjs", "syntax error"),
     "secret patterns emptied": (d) => edit(d, ".agents/hooks/lib/secrets.mjs", (s) => s.replace(/const SECRET_PATTERNS = \[[\s\S]*?\n\];/, "const SECRET_PATTERNS = [];")),
@@ -908,7 +960,6 @@ describe("setup and doctor", () => {
     write(dir, ".husky/pre-push", "#!/bin/sh\nnpm run pre-push\n");
     assert.equal(inProject(dir, "doctor.mjs").status, 1, "unrelated pre-push script must not pass");
     write(dir, ".husky/pre-push", "#!/bin/sh\n.githooks/pre-push\n");
-    write(dir, ".tmp/watchdog_state.json", "{corrupt");
     assert.equal(inProject(dir, "doctor.mjs").status, 0);
   });
 
@@ -920,6 +971,16 @@ describe("setup and doctor", () => {
     assert.equal(setup.status, 0, setup.stdout + setup.stderr);
   });
 
+  test("setup removes links to skills the kit no longer has, and keeps the project's own", { skip: isWin && "symlink needs dev mode" }, () => {
+    const dir = installed();
+    write(dir, ".claude/skills/mine/SKILL.md", "---\nname: mine\n---\n");
+    fs.symlinkSync("../../.agents/skills/context-hygiene", path.join(dir, ".claude/skills/context-hygiene"));
+    fs.symlinkSync("/nonexistent/theirs", path.join(dir, ".claude/skills/theirs"));
+    assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
+    const links = fs.readdirSync(path.join(dir, ".claude/skills"));
+    assert.ok(!links.includes("context-hygiene") && links.includes("mine") && links.includes("theirs"));
+  });
+
   test("init-workflow --protect-main exits non-zero when branch protection fails", { skip: isWin && "needs a stand-in for gh" }, () => {
     const dir = installed();
     const res = run(process.execPath, [path.join(dir, "scripts/init-workflow.mjs"), "--protect-main"], dir, {
@@ -929,71 +990,59 @@ describe("setup and doctor", () => {
   });
 });
 
-describe("wiki-lint and harvest-debt", () => {
-  test("wiki-lint handles inline code links, link titles, EOF frontmatter, bad dates/stale_after, broken sources and wiki secrets", () => {
-    const dir = repo();
-    write(
-      dir,
-      "docs/wiki/index.md",
-      "---\ntype: index\nstatus: active\nsources: []\nverified: 2026-12-27\nstale_after: 30d\n---\n# Index\n- [ok.md](./ok.md)\n- [eof.md](./eof.md)\n"
-    );
-    write(
-      dir,
-      "docs/wiki/ok.md",
-      '---\ntype: overview\nstatus: active\nsources: []\nverified: 2026-12-27\nstale_after: 30d\n---\n# Ok\nCode: `[x](missing.md)`\nLink: [idx](./index.md "Wiki Index")\n'
-    );
-    write(dir, "docs/wiki/eof.md", "---\ntype: overview\nstatus: active\nsources: []\nverified: 2026-12-27\nstale_after: 30d\n---");
-    assert.equal(node("scripts/wiki-lint.mjs", [], dir).status, 0);
+describe("wiki-lint", () => {
+  const page = (body = "", extra = "") => `---\ntype: overview\nstatus: active\n${extra}---\n# Page\n${body}`;
+  const lint = (dir) => node("scripts/wiki-lint.mjs", [], dir);
 
-    write(
-      dir,
-      "docs/wiki/bad.md",
-      `---\ntype: overview\nstatus: active\nsources: ["raw/missing.md"]\nverified: 2026-02-31\nstale_after: 30\n---\n# Bad\n${TOKEN}\n`
-    );
-    write(dir, "docs/wiki/index.md", fs.readFileSync(path.join(dir, "docs/wiki/index.md"), "utf8") + "- [bad.md](./bad.md)\n");
-    const res = node("scripts/wiki-lint.mjs", [], dir);
-    assert.equal(res.status, 1);
-    for (const err of [/invalid verified calendar date/, /invalid stale_after/, /broken OKF source/, /GitHub token/]) {
-      assert.match(res.stderr, err);
-    }
+  test("accepts inline code links, link titles, EOF frontmatter and older frontmatter keys", () => {
+    const dir = repo();
+    write(dir, "docs/wiki/index.md", page("- [ok.md](./ok.md)\n- [eof.md](./eof.md)\n"));
+    write(dir, "docs/wiki/ok.md", page('Code: `[x](missing.md)`\nLink: [idx](./index.md "Wiki Index")\n', "verified: 2020-01-01\nstale_after: 30d\n"));
+    write(dir, "docs/wiki/eof.md", "---\ntype: overview\nstatus: active\n---");
+    const res = lint(dir);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /0 warning/);
   });
 
-  test("wiki-lint accepts only the documented status values", () => {
+  test("reports broken links and sources, orphan pages and secrets", () => {
     const dir = repo();
-    const today = new Date().toISOString().slice(0, 10);
-    const lint = (status) => {
-      write(dir, "docs/wiki/index.md", `---\ntype: index\nstatus: ${status}\nverified: ${today}\nstale_after: 30d\n---\n# Index\n`);
-      return node("scripts/wiki-lint.mjs", [], dir);
+    write(dir, "docs/wiki/index.md", page());
+    write(dir, "docs/wiki/bad.md", page(`[gone](./gone.md)\n${TOKEN}\n`, 'sources: ["raw/missing.md"]\n'));
+    const res = lint(dir);
+    assert.equal(res.status, 1);
+    for (const err of [/broken link/, /broken source/, /orphan page/, /GitHub token/]) assert.match(res.stderr, err);
+  });
+
+  test("lists raw files that no page cites, for inline, multi-line and folder sources", () => {
+    const dir = repo();
+    write(dir, "docs/wiki/index.md", page("[b](./b.md)\n", 'sources: ["raw/specs/one, two.md", raw/specs/plain.md]\n'));
+    write(dir, "docs/wiki/b.md", page("", 'sources:\n  - "raw/specs/listed.md"\n  - raw/interviews/kickoff/\ntags:\n  - not-a-source\n'));
+    for (const f of ["README.md", "specs/.gitkeep", "specs/one, two.md", "specs/plain.md", "specs/listed.md", "interviews/kickoff/pm.json", "interviews/kickoff.html", "specs/new.md", "interviews/kickoff-2/pm.json"]) {
+      write(dir, `docs/raw/${f}`, "x\n");
+    }
+    const res = lint(dir);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /docs\/raw: 2 file\(s\) no wiki page cites yet: interviews\/kickoff-2\/pm\.json, specs\/new\.md\./);
+  });
+
+  test("accepts only the documented status values", () => {
+    const dir = repo();
+    const withStatus = (status) => {
+      write(dir, "docs/wiki/index.md", `---\ntype: index\nstatus: ${status}\n---\n# Index\n`);
+      return lint(dir);
     };
     for (const status of ["draft", "active", "superseded", "deprecated", '"active"']) {
-      const res = lint(status);
+      const res = withStatus(status);
       assert.equal(res.status, 0, `${status}: ${res.stderr}`);
     }
     for (const status of ["published", "Active"]) {
-      const res = lint(status);
+      const res = withStatus(status);
       assert.equal(res.status, 1, status);
       assert.ok(res.stderr.includes(`docs/wiki/index.md: invalid status '${status}'`), res.stderr);
     }
-    const blank = lint("");
+    const blank = withStatus("");
     assert.equal(blank.status, 1);
-    assert.match(blank.stderr, /missing required OKF key 'status'/);
-  });
-
-  test("harvest-debt preserves $& and $$ in shortcut comments and skips lockfiles", () => {
-    const dir = repo();
-    write(
-      dir,
-      "docs/wiki/debt-ledger.md",
-      "---\ntype: debt\nstatus: active\nverified: 2026-01-01\nstale_after: 30d\n---\n# Debt\n<!-- HARVEST:START -->\nOLD\n<!-- HARVEST:END -->\n"
-    );
-    write(dir, "src/app.js", "// shortcut: replace $& and $$ carefully, upgrade at v2\n");
-    write(dir, "package-lock.json", "// shortcut: should be ignored\n");
-    const res = node("scripts/harvest-debt.mjs", [], dir);
-    assert.equal(res.status, 0, res.stderr);
-    const ledger = fs.readFileSync(path.join(dir, "docs/wiki/debt-ledger.md"), "utf8");
-    assert.ok(ledger.includes("replace $& and $$ carefully, upgrade at v2"));
-    assert.ok(!ledger.includes("OLD"));
-    assert.ok(!ledger.includes("package-lock.json"));
+    assert.match(blank.stderr, /missing required key 'status'/);
   });
 });
 
@@ -1032,8 +1081,8 @@ describe("offline HTML templates and license", () => {
   }
 
   for (const rel of [
-    ".agents/skills/exploratory-interview/resources/interview-template.html",
-    ".agents/skills/ui-option-picker/resources/ui-picker-template.html",
+    ".agents/skills/decision-pages/resources/interview-template.html",
+    ".agents/skills/decision-pages/resources/ui-picker-template.html",
   ]) {
     test(`${path.basename(rel)} is offline, syntax-valid, accessible and sandbox-safe`, () => {
       const html = fs.readFileSync(path.join(kit, rel), "utf8");
@@ -1051,7 +1100,7 @@ describe("offline HTML templates and license", () => {
   }
 
   test("ui-picker-template exports no picked option until the user selects one", () => {
-    const t = runTemplateScript(".agents/skills/ui-option-picker/resources/ui-picker-template.html");
+    const t = runTemplateScript(".agents/skills/decision-pages/resources/ui-picker-template.html");
     assert.equal(t.payload().picked_id, null);
     assert.equal(t.payload().picked_name, null);
     assert.match(t.markdown(), /\*None selected\*/);
@@ -1062,7 +1111,7 @@ describe("offline HTML templates and license", () => {
   });
 
   test("interview-template merge preserves note-only responses, omits blank local form, and deduplicates self-imports", () => {
-    const t = runTemplateScript(".agents/skills/exploratory-interview/resources/interview-template.html");
+    const t = runTemplateScript(".agents/skills/decision-pages/resources/interview-template.html");
     const teammate = {
       schema: "agentic-exploratory-interview/v1",
       interview_id: "project-discovery-template",
