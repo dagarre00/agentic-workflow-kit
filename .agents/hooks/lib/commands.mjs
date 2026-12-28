@@ -186,7 +186,7 @@ function hasFlag(args, short, long = [], reqValShorts = "", reqValLongs = new Se
 }
 
 /** Collects positional args, skipping options and values of options in `valOpts` / `reqValShorts`. */
-function getPositionals(args, valOpts = new Set(), reqValShorts = "") {
+function getPositionals(args, valOpts = new Set(), reqValShorts = "", caseInsensitive = false) {
   const out = [];
   let afterDash = false;
   for (let i = 0; i < args.length; i++) {
@@ -197,7 +197,7 @@ function getPositionals(args, valOpts = new Set(), reqValShorts = "") {
       const name = a.split("=")[0];
       if (!a.includes("=") && valOpts.has(name)) i++;
     } else if (a.startsWith("-") && a.length > 1) {
-      if (valOpts.has(a) || valOpts.has(a.toLowerCase())) { i++; continue; }
+      if (valOpts.has(a) || (caseInsensitive && valOpts.has(a.toLowerCase()))) { i++; continue; }
       for (let j = 1; j < a.length; j++) {
         if (reqValShorts.includes(a[j])) {
           if (j === a.length - 1) i++;
@@ -236,9 +236,9 @@ const COMMIT_VAL_LONGS = new Set([
 ]);
 const PULL_VAL_OPTS = new Set([
   "-o", "--server-option", "--depth", "--shallow-since", "--shallow-exclude", "--negotiation-tip",
-  "--upload-pack", "-s", "--strategy", "-X", "--strategy-option", "-j", "--jobs", "--refmap", "--cleanup",
+  "--upload-pack", "-s", "--strategy", "-X", "--strategy-option", "--refmap", "--cleanup",
 ]);
-const CHECKOUT_VAL_OPTS = new Set(["-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan", "-U", "--conflict"]);
+const CHECKOUT_VAL_OPTS = new Set(["-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan", "-U", "--unified", "--conflict"]);
 
 function extractBranchCreate(args) {
   for (let i = 0; i < args.length; i++) {
@@ -306,8 +306,9 @@ function checkGit(words, state) {
         return `Git guard: \`git ${sub} --force\` can discard unsaved work. Ask the user first.`;
       }
       const dashAt = args.indexOf("--");
-      if (sub === "checkout" && dashAt >= 0) {
-        if (args.slice(dashAt + 1).some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
+      const afterDash = dashAt >= 0 ? args.slice(dashAt + 1) : [];
+      if (sub === "checkout" && afterDash.length > 0) {
+        if (afterDash.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
           return "Git guard: `git checkout -- .` can discard unsaved work. Ask the user before discarding changes.";
         }
         return null;
@@ -342,11 +343,12 @@ function checkGit(words, state) {
       return null;
     }
     case "restore": {
-      const stagedOnly = hasFlag(args, "S", ["--staged"]) && !hasFlag(args, "W", ["--worktree"]);
+      const restoreValOpts = new Set(["-s", "--source", "--conflict", "-U", "--unified"]);
+      const stagedOnly = hasFlag(args, "S", ["--staged"], "sU", restoreValOpts) && !hasFlag(args, "W", ["--worktree"], "sU", restoreValOpts);
       if (stagedOnly) return null;
       const targets = args.includes("--")
         ? args.slice(args.indexOf("--") + 1)
-        : getPositionals(args, new Set(["-s", "--source", "--conflict"]), "s");
+        : getPositionals(args, restoreValOpts, "sU");
       if (targets.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
         return "Git guard: `git restore .` can discard unsaved work. Ask the user before discarding changes.";
       }
@@ -383,10 +385,10 @@ function checkGit(words, state) {
       return null;
     case "pull": {
       if (!onProtected()) return null;
-      if (hasFlag(args, null, ["--no-ff"], "osXj", PULL_VAL_OPTS)) {
+      if (hasFlag(args, null, ["--no-ff"], "osX", PULL_VAL_OPTS)) {
         return `Git guard: \`git pull --no-ff\` would create a merge commit on '${branch()}'. Use \`git pull --ff-only\`.`;
       }
-      const refspecs = getPositionals(args, PULL_VAL_OPTS, "osXj").slice(1);
+      const refspecs = getPositionals(args, PULL_VAL_OPTS, "osX").slice(1);
       if (refspecs.some((r) => !protectedSet.has(r.split(":")[0].replace(/^refs\/heads\//, "")))) {
         return `Git guard: pulling another branch into '${branch()}' would merge into it directly. A person merges pull requests.`;
       }
@@ -510,7 +512,7 @@ function psWriterPath(args) {
     const inline = /^-(?:path|literalpath|filepath)[:=](.+)$/i.exec(a);
     if (inline) return inline[1];
   }
-  return getPositionals(args, new Set(["-value", "-encoding", "-width", "-inputobject", "-variable", "-delimiter", "-stream"]))[0] ?? "";
+  return getPositionals(args, new Set(["-value", "-encoding", "-width", "-inputobject", "-variable", "-delimiter", "-stream"]), "", true)[0] ?? "";
 }
 
 function psSelectStringFiles(args) {
@@ -523,7 +525,7 @@ function psSelectStringFiles(args) {
     else if (/^-pattern(?:[:=]|$)/i.test(a)) { hasPatternFlag = true; }
   }
   if (files.length) return files;
-  const pos = getPositionals(args, new Set(["-pattern", "-encoding", "-context", "-culture", "-exclude", "-include"]));
+  const pos = getPositionals(args, new Set(["-pattern", "-encoding", "-context", "-culture", "-exclude", "-include"]), "", true);
   return hasPatternFlag ? pos : pos.slice(1);
 }
 
