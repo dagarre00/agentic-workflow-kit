@@ -334,7 +334,7 @@ const commands = {
       // Only the clone that has the branch may release it: another person's work may not be pushed yet.
       if (abandon && exists && pr.state === "NOT FOUND" && isOnlyClaim(branch)) {
         const released = gitOk(["push", `--force-with-lease=refs/heads/${branch}:${git(["rev-parse", "FETCH_HEAD"])}`, "origin", `:refs/heads/${branch}`]);
-        console.log(released ? `Released '${branch}'. It had no work on origin, so anyone can take it again.` : `WARNING: couldn't release origin/${branch}.`);
+        console.log(released ? `Released '${branch}'. It had no work on origin, so anyone can take it again.` : `WARNING: origin refused to delete '${branch}', so it stays taken until a person deletes that branch on GitHub.`);
       } else if (pr.state !== "MERGED") console.log(`Kept origin/${branch}, because its pull request isn't merged. A todo with this ID stays taken until that branch is deleted.`);
       else if (!gitOk(["push", "origin", "--delete", branch])) console.error(`WARNING: couldn't delete origin/${branch}.`);
     }

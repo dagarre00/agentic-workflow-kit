@@ -708,11 +708,15 @@ describe("todo", () => {
   });
 
   test("giving a todo back frees it, unless work was pushed", () => {
-    const { clones: [a, b] } = team(2);
+    const { origin, clones: [a, b] } = team(2);
     assert.equal(wt(a, "take", "feat/pdf").status, 0);
     wt(b, "cleanup", "feat/pdf", "--force-abandon");
     assert.match(wt(b, "take", "feat/pdf").stderr, /TAKEN/, "another computer can't release it");
     assert.equal(wt(a, "cleanup", "feat/pdf").status, 1, "asks before giving it back");
+    git(origin, "config", "receive.denyDeletes", "true");
+    assert.match(wt(a, "cleanup", "feat/pdf", "--force-abandon").stdout, /stays taken until a person deletes/);
+    git(origin, "config", "receive.denyDeletes", "false");
+    git(a, "fetch", "-q", "origin", "feat/pdf:feat/pdf");
     assert.match(wt(a, "cleanup", "feat/pdf", "--force-abandon").stdout, /Released/);
     assert.equal(wt(b, "take", "feat/pdf").status, 0);
     const folder = path.join(b, ".worktrees/feat-pdf");
