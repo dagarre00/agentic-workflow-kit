@@ -92,7 +92,8 @@ describe("agent guard", () => {
     "timeout 60 cat .env", "timeout -s TERM 60 git push origin main", "timeout -- 60 git push origin main", "xargs -n 1 cat .env", "env -u FOO git push origin main",
     "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x", "git --config-env=core.hooksPath=X commit -m x", `git -C${onMain} commit -m x`,
     "git checkout main && git commit -m x", "git checkout -t origin/main && git commit -m x",
-    "git switch -- main && git commit -m x", "git switch --create=main && git commit -m x", "git checkout -bmain && git commit -m x",
+    "git switch -- main && git commit -m x", "git switch --create=main && git commit -m x", "git switch --force-create=main && git commit -m x",
+    "git checkout -bmain && git commit -m x", "git checkout -qb main && git commit -m x", "git switch -qc main && git commit -m x",
     "git commit --no-verify -m x", "git commit -nm x", "git commit -anm x", "git commit -u -n -m x",
     "git reset --hard HEAD~1", "git clean -fdx", "git checkout -- .", "git restore .", "git stash drop", "git stash clear", "git checkout -f main", "git switch --discard-changes feat/x",
     "gh pr merge 4", "gh -R o/r pr merge 4 --squash", "gh pr -R o/r merge 4 --squash", "gh api -X PUT repos/o/r/pulls/4/merge",
@@ -151,6 +152,7 @@ describe("agent guard", () => {
     "git merge --ff-only origin/main", "git merge-base a b", "git log --grep merge",
     "git push --tags", "git push origin --tags", "git pull --ff-only origin main", "git pull origin main",
     "git switch -c feat/new && git commit -m x", "git switch -t origin/feat/new && git commit -m x",
+    "git checkout -qb feat/new && git commit -m x", "git switch -qc feat/new && git commit -m x", "git switch --force-create=feat/new && git commit -m x",
     'cd .worktrees/feat-w && git commit -m "feat: x"', "git -C .worktrees/feat-w commit -m x", "cd .worktrees/feat-w && git push -u origin HEAD",
   ];
 

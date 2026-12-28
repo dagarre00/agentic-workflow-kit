@@ -238,17 +238,30 @@ const PULL_VAL_OPTS = new Set([
   "-o", "--server-option", "--depth", "--shallow-since", "--shallow-exclude", "--negotiation-tip",
   "--upload-pack", "-s", "--strategy", "-X", "--strategy-option", "-j", "--jobs", "--refmap", "--cleanup",
 ]);
-const CHECKOUT_VAL_OPTS = new Set(["-b", "-B", "-c", "-C", "--create", "--orphan", "-U", "--conflict"]);
+const CHECKOUT_VAL_OPTS = new Set(["-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan", "-U", "--conflict"]);
 
 function extractBranchCreate(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--") break;
-    if (["-b", "-B", "-c", "-C", "--create", "--orphan"].includes(a)) return args[i + 1] ?? null;
-    const eq = /^--(?:create|orphan)=(.+)$/.exec(a);
-    if (eq) return eq[1];
-    const sh = /^-[bBcC](.+)$/.exec(a);
-    if (sh) return sh[1];
+    if (a.startsWith("--")) {
+      const [name, ...rest] = a.split("=");
+      if (["--create", "--force-create", "--orphan"].includes(name)) {
+        return a.includes("=") ? rest.join("=") : (args[i + 1] ?? null);
+      }
+      if (!a.includes("=") && CHECKOUT_VAL_OPTS.has(name)) i++;
+    } else if (a.startsWith("-") && a.length > 1) {
+      for (let j = 1; j < a.length; j++) {
+        const ch = a[j];
+        if ("bBcC".includes(ch)) {
+          return j < a.length - 1 ? a.slice(j + 1) : (args[i + 1] ?? null);
+        }
+        if (ch === "U") {
+          if (j === a.length - 1) i++;
+          break;
+        }
+      }
+    }
   }
   return null;
 }
