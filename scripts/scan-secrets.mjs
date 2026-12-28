@@ -17,14 +17,15 @@ if (!range.length) {
   process.exit(2);
 }
 
-function runGit(args, allowFail = false) {
+function runGit(args, { allowFail = false, raw = false } = {}) {
   const res = spawnSync("git", ["-c", "core.quotePath=false", ...args], {
-    encoding: "utf8",
+    encoding: raw ? undefined : "utf8",
     maxBuffer: 1024 ** 3,
     windowsHide: true,
   });
   if (res.status !== 0 && !allowFail) {
-    console.error(`ERROR [scan-secrets]: git ${args[0]} failed: ${(res.stderr || res.error?.message || "").trim()}`);
+    const errText = raw ? res.stderr?.toString("utf8") : res.stderr;
+    console.error(`ERROR [scan-secrets]: git ${args[0]} failed: ${(errText || res.error?.message || "").trim()}`);
     process.exit(2);
   }
   return res;
@@ -32,7 +33,42 @@ function runGit(args, allowFail = false) {
 
 const problems = new Set();
 
-function scanFilesAndPatch(filesOut, patchOut, prefix = "") {
+function decodeUtf16Candidates(buf) {
+  const out = [];
+  const hasLeBom = buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe;
+  const hasBeBom = buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff;
+  const leBase = hasLeBom ? buf.subarray(2) : buf;
+  // Git splits UTF-16LE lines on 0x0A, leaving the trailing 0x00 of 0A 00 at byte 0 of the next line.
+  const leStarts = leBase[0] === 0x00 ? [1, 0] : [0];
+  for (const off of leStarts) {
+    const slice = leBase.subarray(off);
+    const even = slice.length - (slice.length % 2);
+    if (even >= 2) out.push(slice.subarray(0, even).toString("utf16le"));
+  }
+  const beBase = hasBeBom ? buf.subarray(2) : buf;
+  const beEven = beBase.length - (beBase.length % 2);
+  if (beEven >= 2) {
+    const copy = Buffer.from(beBase.subarray(0, beEven));
+    copy.swap16();
+    out.push(copy.toString("utf16le"));
+  }
+  return out;
+}
+
+function scanAddedLine(buf, file) {
+  const utf8 = buf.toString("utf8").replace(/\r$/, "");
+  const direct = findSecret(utf8, file);
+  if (direct) return direct;
+  if (buf.includes(0)) {
+    for (const candidate of decodeUtf16Candidates(buf)) {
+      const hit = findSecret(candidate.replace(/\r$/, ""), file);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function scanFilesAndPatch(filesOut, patchBuf, prefix = "") {
   for (const file of filesOut.split("\0").filter(Boolean)) {
     if (isSecretFile(file)) problems.add(`${prefix}${file}: secret files must not be committed`);
   }
@@ -40,35 +76,45 @@ function scanFilesAndPatch(filesOut, patchOut, prefix = "") {
   let file = "";
   let line = 0;
   let remaining = 0; // added lines left in this hunk, so content that starts with "++" isn't mistaken for a header
-  for (const row of patchOut.split(/\r?\n/)) {
-    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(row);
-    if (hunk) {
-      line = Number(hunk[1]);
-      remaining = Number(hunk[2] ?? 1);
-    } else if (remaining > 0 && row.startsWith("+")) {
-      const label = findSecret(row.slice(1), file);
+  let pos = 0;
+  while (pos < patchBuf.length) {
+    const nl = patchBuf.indexOf(0x0a, pos);
+    const end = nl === -1 ? patchBuf.length : nl;
+    const row = patchBuf.subarray(pos, end);
+    pos = nl === -1 ? patchBuf.length : nl + 1;
+
+    if (row.length >= 2 && row[0] === 0x40 && row[1] === 0x40) {
+      const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(row.toString("utf8").replace(/\r$/, ""));
+      if (hunk) {
+        line = Number(hunk[1]);
+        remaining = Number(hunk[2] ?? 1);
+        continue;
+      }
+    }
+    if (remaining > 0 && row[0] === 0x2b) {
+      const label = scanAddedLine(row.subarray(1), file);
       if (label) problems.add(`${prefix}${file}:${line}: looks like a ${label}`);
       line++;
       remaining--;
-    } else if (remaining === 0 && row.startsWith("+++ ")) {
-      file = row.slice(4).replace(/\t$/, "");
+    } else if (remaining === 0 && row.length >= 4 && row[0] === 0x2b && row[1] === 0x2b && row[2] === 0x2b && row[3] === 0x20) {
+      file = row.subarray(4).toString("utf8").replace(/\r$/, "").replace(/\t$/, "");
     }
   }
 }
 
 function scanDiff(diffRange) {
   const files = runGit(["diff", ...diffRange, "--name-only", "--diff-filter=ACMR", "-z"]).stdout;
-  const patch = runGit(["diff", ...diffRange, "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-filter=ACMR"]).stdout;
+  const patch = runGit(["diff", ...diffRange, "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-filter=ACMR"], { raw: true }).stdout;
   scanFilesAndPatch(files, patch);
 }
 
 function scanCommits(revRange) {
-  const list = runGit(["rev-list", "--no-merges", revRange], true);
+  const list = runGit(["rev-list", "--no-merges", revRange], { allowFail: true });
   if (list.status !== 0) return;
   const commits = list.stdout.split(/\r?\n/).filter(Boolean);
   for (const sha of commits) {
     const files = runGit(["diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "--diff-filter=ACMR", "-z", sha]).stdout;
-    const patch = runGit(["diff-tree", "--root", "-r", "--no-commit-id", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-filter=ACMR", sha]).stdout;
+    const patch = runGit(["diff-tree", "--root", "-r", "--no-commit-id", "-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-filter=ACMR", sha], { raw: true }).stdout;
     const short = sha.slice(0, 8);
     const before = problems.size;
     scanFilesAndPatch(files, patch, `${short} `);
@@ -93,7 +139,7 @@ if (!range.includes("--staged") && !range.includes("--cached")) {
     scanCommits(range[0]);
   } else if (range.length === 2) {
     const [from, to] = range;
-    const fromType = runGit(["cat-file", "-t", from], true).stdout.trim();
+    const fromType = runGit(["cat-file", "-t", from], { allowFail: true }).stdout.trim();
     if (fromType === "commit") scanCommits(`${from}..${to}`);
     else if (fromType === "tree") scanCommits(to);
   }
@@ -102,6 +148,6 @@ if (!range.includes("--staged") && !range.includes("--cached")) {
 if (problems.size) {
   console.error("ERROR [scan-secrets]: blocked.");
   for (const p of problems) console.error(`  ${p}`);
-  console.error("Keep secret names in docs/wiki/deployment/inventory.md and the values in your vault.");
+  console.error("Keep secret names in docs/wiki/deployment/inventory.md and the values in your vault. For a reviewed false positive, add a comment with `secret-guard: allow` on that line.");
   process.exit(1);
 }

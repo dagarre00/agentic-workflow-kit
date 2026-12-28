@@ -1,9 +1,11 @@
 // Tests for the kit itself. Run: node --test .agents/tests/kit.test.mjs
 // Commands in the guard tests are text sent to the guard. None of them runs.
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import { spawn, spawnSync } from "node:child_process";
 import { after, describe, test } from "node:test";
 
@@ -45,6 +47,24 @@ const TOKEN = `gh${"p"}_${"a1B2".repeat(9)}`;
 const WHSEC = `wh${"sec"}_${"a1b2c3d4".repeat(4)}`;
 const NPM_TOK = `np${"m"}_${"a1B2c3D4e5".repeat(4)}`;
 const HF_TOK = `h${"f"}_${"aBcDeFgH".repeat(4)}`;
+const GL_TOK = `gl${"pat"}-${"a1B2c3D4e5".repeat(2)}`;
+const OR_TOK = `sk-${"or"}-v1-${"a1b2c3d4".repeat(8)}`;
+const SB_PAT = `sb${"p"}_${"a1b2c3d4".repeat(5)}`;
+const SB_SEC = `sb_${"secret"}_${"a1B2c3D4e5".repeat(3)}`;
+const GROQ_TOK = `gs${"k"}_${"a1B2c3D4e5".repeat(3)}`;
+const XAI_TOK = `xa${"i"}-${"a1B2c3D4e5".repeat(3)}`;
+const GOOG_OAUTH = `ya${"29"}.${"a1B2c3D4e5".repeat(3)}`;
+const GOOG_CS = `GOC${"SPX"}-${"a1B2c3D4e5".repeat(3)}`;
+const SG_TOK = `S${"G"}.${"a1B2c3D4e5f6g7h8i9j0k1"}.${"a1B2c3D4e5".repeat(4)}abc`;
+const TG_TOK = `123456789:${"AA"}${"a1B2c3D4e5f".repeat(3)}`;
+const SLACK_APP = `xa${"pp"}-1-A0123456789-1234567890123-${"a1b2c3d4".repeat(4)}`;
+const SLACK_HOOK = `https://hooks.slack.com/${"services"}/T01234567/B01234567/${"a1B2c3D4e5".repeat(3)}`;
+const DISCORD_HOOK = `https://discord.com/api/${"webhooks"}/123456789012345678/${"a1B2c3D4e5".repeat(6)}`;
+const AZURE_KEY = `Account${"Key"}=${"a1B2c3D4e5".repeat(5)}==`;
+const AWS_SEC = `AWS_SECRET_ACCESS_${"KEY"}=${"a1B2c3D4e5".repeat(4)}`;
+const JWT_TOK = `${"eyJ"}hbGciOiJIUzI1NiJ9.${"eyJ"}zdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c`;
+const GENERIC_KEY = `API_${"KEY"}="k9x2m4p7q1w8v3n6r5t0"`;
+const NPM_AUTH = `//registry.npmjs.org/:_auth${"Token"}=secret9a8b7c6d5e4f`;
 const DB_URI = `post${"gres"}://adm${"in"}:SuperPass99@db.example.com:5432/app`;
 
 describe("agent guard", () => {
@@ -68,26 +88,75 @@ describe("agent guard", () => {
     "git push -f origin feat/x", "git push origin +feat/x", "git -c a=b push origin main", "(git push origin main)", "true | git push origin main",
     'bash -c "git push origin main"', "if true; then git push origin main; fi", "C:\\Git\\git.exe push origin main",
     'echo "foo\\\\" && git push origin main', "echo `git push origin main`",
+    "node scripts/run-quiet.mjs x -- cat .env", "node scripts/run-quiet.mjs x -- gh pr merge 4", "./scripts/run-quiet.sh x -- cat .env",
+    "timeout 60 cat .env", "timeout -s TERM 60 git push origin main", "timeout -- 60 git push origin main", "xargs -n 1 cat .env", "env -u FOO git push origin main",
     "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x", "git --config-env=core.hooksPath=X commit -m x", `git -C${onMain} commit -m x`,
-    "git checkout main && git commit -m x", "git checkout -t origin/main && git commit -m x", "git commit --no-verify -m x", "git commit -nm x", "git commit -anm x", "git reset --hard HEAD~1",
+    "git checkout main && git commit -m x", "git checkout -t origin/main && git commit -m x",
+    "git checkout main -- && git commit -m x", "git checkout -b main -- && git commit -m x", "git checkout --unified 3 main && git commit -m x",
+    "git switch -- main && git commit -m x", "git switch --create=main && git commit -m x", "git switch --force-create=main && git commit -m x",
+    "git checkout -bmain && git commit -m x", "git checkout -qb main && git commit -m x", "git switch -qc main && git commit -m x",
+    "git commit --no-verify -m x", "git commit -nm x", "git commit -anm x", "git commit -u -n -m x",
+    "git reset --hard HEAD~1", "git clean -fdx", "git checkout -- .", "git restore .", "git restore -W -S .", "git restore --worktree -S .", "git restore -sS .",
+    "git stash drop", "git stash clear", "git checkout -f main", "git switch --discard-changes feat/x",
     "gh pr merge 4", "gh -R o/r pr merge 4 --squash", "gh pr -R o/r merge 4 --squash", "gh api -X PUT repos/o/r/pulls/4/merge",
+    "gh api --method=PUT repos/o/r/pulls/4/merge", "gh api repos/o/r/pulls/4/merge -f merge_method=squash", "gh api repos/o/r/pulls/4/merge -fmerge_method=squash",
     "ALLOW_AGENT_MERGE=1 gh pr merge 4",
-    "git branch -D old", "git branch --delete --force old", "git worktree remove --force x", "rm -rf ./.git", "Remove-Item -Recurse .git",
-    "cat ./.env", 'cat ".env.local"', "cat server.key", "cat private.pem", "Get-Content .\\.env", "git add config/.env", "cat > .env <<'E'\nA=1\nE",
+    "git branch -D old", "git branch --delete --force old", "git worktree remove --force x",
+    "rm -rf ./.git", "Remove-Item -Recurse .git", 'rmdir /s /q "D:\\"', "del /s /q D:\\*", 'Remove-Item -Recurse -Force "C:\\"',
+    'Remove-Item -Path="C:\\" -Recurse', 'Remove-Item -LiteralPath:"C:\\" -Recurse',
+    "Remove-Item -Recurse -Force $env:USERPROFILE", "rm -rf ~/*", "rm -rf ${HOME}", "rm -rf ${HOME}/*", "del /s /q %USERPROFILE%\\*",
+    "cat ./.env", "cat -n .env", "cat -En .env", "bat -n .env", "less -n .env", "more -c .env", "Get-Content -Path:.env",
+    'cat ".env.local"', "cat prod.env", "cat .envrc", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_ed25519",
+    "cat cert.p12", "cat cert.pfx", "cat store.jks", "cat credentials.json", "cat ~/.npmrc",
+    "cat server.key", "cat private.pem", "Get-Content .\\.env", "git add config/.env", "cat > .env <<'E'\nA=1\nE",
+    "cp .env /tmp/leak", "cp other.txt .env", "rg -e foo .env", "grep -E secret .env", "rg -F secret .env",
+    "Select-String -Path .env -Pattern foo", "Select-String -LiteralPath:.env -Pattern foo",
+    "echo A=1 >> .env", "printf 'A=1\\n' > .env", "echo A=1 | tee .env", "Set-Content .env A=1", "Out-File -FilePath .env",
+    'Out-File -InputObject "A=1" .env', "Tee-Object -Variable x .env",
+    "sed -n '1p' .env", "sed -E 's/a/b/' .env", "awk '{print}' .env", "source .env", ". .env",
     `echo ${TOKEN}`, `echo ${DB_URI}`, `echo ${WHSEC}`, `echo ${NPM_TOK}`, `echo ${HF_TOK}`,
+    `echo ${GL_TOK}`, `echo ${OR_TOK}`, `echo ${SB_PAT}`, `echo ${SB_SEC}`, `echo ${GROQ_TOK}`, `echo ${XAI_TOK}`,
+    `echo ${GOOG_OAUTH}`, `echo ${GOOG_CS}`, `echo ${SG_TOK}`, `echo ${TG_TOK}`, `echo ${SLACK_APP}`, `echo ${SLACK_HOOK}`,
+    `echo ${DISCORD_HOOK}`, `echo ${AZURE_KEY}`, `echo ${AWS_SEC}`, `echo ${JWT_TOK}`, `echo '${GENERIC_KEY}'`, `echo '${NPM_AUTH}'`,
+    `echo 'client${"Secret"}: "AbCdEfGh+IjKlMnOpQr=="'`, `echo 'api_${"key"}: "0123456789abcdef0123456789abcdef"'`,
+    `echo "post${"gres"}://adm${"in"}:$uperSecret99@db.example.com:5432/app"`,
   ];
   const ALLOWED_ON_BRANCH = [
-    "git status", "git commit -m 'never run git push origin main'", "git push -u origin HEAD", "git push --force-with-lease", "git push origin feat/main",
-    "git push --repo=origin feat/x",
+    "git status", "git commit -m 'never run git push origin main'", "git commit -mfinal", "git commit -uno", "git commit -m -n",
+    "git push -u origin HEAD", "git push -u origin HEAD 2>&1", "git push --force-with-lease", "git push origin feat/main",
+    "git push --repo=origin feat/x", "git checkout main package.json && git commit -m x", "git checkout main -- package.json && git commit -m x",
+    "git clean -nd", "git restore --staged .",
+    "node scripts/run-quiet.mjs tests -- node --test",
     "echo 'http://localhost:3000?email=alice@example.com'", "echo 'ws://localhost:8080#user@domain.com'",
-    "cat > notes.md <<'E'\ngit push origin main\nE", "rg '\\.env' src", "cat .env.example", "rm -rf node_modules", "gh pr create --fill",
+    "echo postgres://postgres:postgres@localhost:5432/mydb", "echo postgres://postgres:postgres@127.0.0.1:5432/mydb",
+    "echo 'postgres://postgres:postgres@[::1]:5432/mydb'", "echo postgres://postgres:postgres@db:5432/app",
+    "echo 'postgres://$USER:$PASS@db.example.com:5432/app'", "echo 'postgres://admin:$DB_PASSWORD@db.example.com:5432/app'",
+    "echo 'postgres://admin:%DB_PASS%@db.example.com:5432/app'",
+    "echo task-1234567890abcdef1234567890", "echo disk-1234567890abcdef1234567890", "echo mask-1234567890abcdef1234567890",
+    "echo 'API_KEY=\"YOUR_API_KEY_HERE\"'", "echo 'const api_key = default_config_value'", "echo '_authToken=${NPM_TOKEN}'",
+    "echo 'private_key: \"/etc/ssl/server.pem\"'", "echo 'privateKey: \"./certs/jwt-key.pem\"'",
+    "echo 'signing_secret: \"keys/webhook/v1.pem\"'", "echo 'api_key: \"process.env.API_KEY\"'",
+    "echo 'apiKey: \"AuthorizationHeader\"'", "echo 'clientSecret: \"OAuthClientSecret\"'",
+    "cat > notes.md <<'E'\ngit push origin main\nE", "rg '\\.env' src", "rg -g '!*.pem'", "rg foo -g '!*.pem'",
+    "sed 's/\\.env/x/' README.md", "awk '/\\.env/' README.md",
+    "cat .env.example", "cat example.env", "cat src/config.env.ts", "cat certs/public-ca.pem", "cat ~/.ssh/id_rsa.pub",
+    "cp .env.example .env", "Copy-Item -Destination .env -Path .env.example",
+    "rm -rf node_modules", "rm -rf ~/tmp/build", "rm -rf dist/*",
+    "gh pr create --fill", "gh api repos/o/r/pulls/4/merge", "gh api -X GET repos/o/r/pulls/4/merge",
   ];
   const BLOCKED_ON_MAIN = [
-    "git commit -m x", "ALLOW_MAIN_COMMIT=1 git commit -m x", "git push", "git merge feat/x", "ALLOW_AGENT_MERGE=1 git merge feat/x", "git reset --hard HEAD~1",
+    "git commit -m x", "ALLOW_MAIN_COMMIT=1 git commit -m x", "node scripts/run-quiet.mjs c -- git commit -m x",
+    "git push", "git push origin 2>&1", "git push origin >push.log 2>&1", "git push origin 2>/dev/null",
+    "git merge feat/x", "ALLOW_AGENT_MERGE=1 git merge feat/x", "git reset --hard HEAD~1",
+    "git cherry-pick abc123", "git revert abc123", "git rebase feat/x", "git am patch.mbox",
+    "git pull origin feat/x", "git pull -S origin feat/x", "git pull -j origin feat/x", "git pull --no-ff origin main",
   ];
   const ALLOWED_ON_MAIN = [
-    "git merge --ff-only origin/main", "git merge-base a b", "git log --grep merge", "git switch -c feat/new && git commit -m x",
-    "git switch -t origin/feat/new && git commit -m x",
+    "git merge --ff-only origin/main", "git merge-base a b", "git log --grep merge",
+    "git push --tags", "git push origin --tags", "git pull --ff-only origin main", "git pull origin main", "git pull -j4 origin main",
+    "git switch -c feat/new && git commit -m x", "git switch -t origin/feat/new && git commit -m x",
+    "git checkout -b feat/new -- && git commit -m x",
+    "git checkout -qb feat/new && git commit -m x", "git switch -qc feat/new && git commit -m x", "git switch --force-create=feat/new && git commit -m x",
     'cd .worktrees/feat-w && git commit -m "feat: x"', "git -C .worktrees/feat-w commit -m x", "cd .worktrees/feat-w && git push -u origin HEAD",
   ];
 
@@ -99,6 +168,15 @@ describe("agent guard", () => {
       for (const c of ALLOWED_ON_MAIN) assert.equal(ask(h.shell(c, onMain)), h.ok, c);
     });
   }
+
+  test("findSecret stays linear-time on long minified dot-chained lines (no ReDoS)", async () => {
+    const { findSecret } = await import("../hooks/lib/secrets.mjs");
+    const minified = "a.b.".repeat(50000);
+    const t0 = performance.now();
+    assert.equal(findSecret(minified), null);
+    assert.equal(findSecret(`${minified} http://example.com`), null);
+    assert.ok(performance.now() - t0 < 1000, "findSecret must not backtrack quadratically");
+  });
 
   test("git checkout - returning to main blocks follow-up commit", () => {
     const dir = repo("main");
@@ -115,6 +193,33 @@ describe("agent guard", () => {
     assert.equal(res, "deny");
   });
 
+  test("non-main default branch (develop) is guarded by agent hook and pre-push hook", () => {
+    const dir = path.join(temp, "repo-develop");
+    fs.mkdirSync(dir);
+    git(dir, "init", "-q", "-b", "develop");
+    write(dir, "README.md", "hi\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "init");
+    const origin = `${dir}.git`;
+    git(temp, "clone", "-q", "--bare", dir, origin);
+    git(dir, "remote", "add", "origin", origin);
+    git(dir, "fetch", "-q", "origin");
+    git(dir, "remote", "set-head", "origin", "develop");
+    assert.equal(ask(HARNESSES.antigravity.shell("git commit -m x", dir)), "deny");
+    assert.equal(ask(HARNESSES.antigravity.shell("git push", dir)), "deny");
+    assert.equal(ask(HARNESSES.antigravity.shell("git push origin develop", dir)), "deny");
+
+    // Also verify .githooks/pre-push blocks develop and allows feature branches.
+    const hooksPath = path.join(kit, ".githooks").replace(/\\/g, "/");
+    write(dir, "a.txt", "1\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "c2");
+    const badPush = run("git", ["-c", `core.hooksPath=${hooksPath}`, "push", "-q", "origin", "develop"], dir);
+    assert.notEqual(badPush.status, 0, "pre-push must block default branch develop");
+    const okPush = run("git", ["-c", `core.hooksPath=${hooksPath}`, "push", "-q", "origin", "HEAD:refs/heads/feat/ok"], dir);
+    assert.equal(okPush.status, 0, okPush.stderr);
+  });
+
   test("a new repository's first commit may go on main", () => {
     const dir = path.join(temp, "empty");
     fs.mkdirSync(dir);
@@ -122,9 +227,29 @@ describe("agent guard", () => {
     assert.equal(ask(HARNESSES.antigravity.shell("git commit -m first", dir)), "allow");
   });
 
-  test("file tools", () => {
+  test("file tools (active Antigravity, legacy Antigravity, Claude/Codex, allow comments, .npmrc)", () => {
     const agy = (name, args) => ask({ toolCall: { name, args }, workspacePaths: [onBranch] });
     const other = (tool_name, tool_input) => ask({ tool_name, tool_input, cwd: onBranch });
+    // Active Antigravity tools
+    assert.equal(agy("read_file", { Path: "/p/.env" }), "deny");
+    assert.equal(agy("read_file", { Path: "/p/.env.example" }), "allow");
+    assert.equal(agy("read_file", { Path: "/p/certs/public-ca.pem" }), "allow");
+    assert.equal(agy("read_file", { Path: "/p/package-lock.json" }), "deny");
+    assert.equal(agy("read_file", { Path: "/p/package-lock.json", StartLine: 1, EndLine: 20 }), "allow");
+    assert.equal(agy("write_file", { Path: "/p/.env", Content: "A=1" }), "deny");
+    assert.equal(agy("write_file", { Path: "/p/cfg.ts", Content: TOKEN }), "deny");
+    assert.equal(agy("write_file", { Path: "/p/docker-compose.yml", Content: "DATABASE_URL=postgres://postgres:postgres@db:5432/app\n" }), "allow");
+    assert.equal(agy("write_file", { Path: "/p/cfg.ts", Content: `const u = "${DB_URI}"; // secret-guard: allow\n` }), "allow");
+    assert.equal(agy("write_file", { Path: "/p/cfg.ts", Content: `// secret-guard: allow\nconst t = "${TOKEN}";\n` }), "deny", "allow comment is line-scoped");
+    assert.equal(agy("write_file", { Path: "/p/docs/wiki/deployment/inventory.md", Content: `password: correct-horse-battery-staple # secret-guard: allow\n` }), "deny", "inventory.md ignores allow comments");
+    assert.equal(agy("edit_file", { Path: "/p/.env", Target: "A=0", Replacement: "A=1" }), "deny");
+    assert.equal(agy("edit_file", { Path: "/p/a.js", Target: "x", Replacement: TOKEN }), "deny");
+    assert.equal(agy("edit_file", { Path: "/p/a.js", Target: TOKEN, Replacement: "" }), "allow", "removing a secret via edit_file Target");
+    assert.equal(agy("manage_task", { Action: "send_input", TaskId: "t1", Input: "cat .env\n" }), "deny");
+    assert.equal(agy("manage_task", { Action: "send_input", TaskId: "t1", Input: "git push origin main" }), "deny");
+    assert.equal(agy("manage_task", { Action: "status", TaskId: "t1" }), "allow");
+    assert.equal(agy("manage_task", { Action: "send_input", TaskId: "t1", Input: "npm test\n" }), "allow");
+    // Legacy Antigravity tools
     assert.equal(agy("write_to_file", { TargetFile: "C:\\p\\.env", CodeContent: "A=1" }), "deny");
     assert.equal(agy("write_to_file", { TargetFile: "/p/.env.example", CodeContent: "A=" }), "allow");
     assert.equal(agy("write_to_file", { TargetFile: "/p/cfg.ts", CodeContent: DB_URI }), "deny");
@@ -137,10 +262,20 @@ describe("agent guard", () => {
     assert.equal(agy("view_file", { AbsolutePath: "C:\\p\\node_modules\\a\\index.js" }), "deny");
     assert.equal(agy("view_file", { AbsolutePath: "/p/package-lock.json", StartLine: 1, EndLine: 40 }), "allow", "a line range");
     assert.equal(agy("view_file", { AbsolutePath: path.join(onBranch, "src/build/compiler.ts") }), "allow", "source under build/");
+    // Claude / Codex tools
     assert.equal(other("MultiEdit", { file_path: "a.js", edits: [{ old_string: "a", new_string: TOKEN }] }), "deny");
     assert.equal(other("NotebookEdit", { notebook_path: "nb.ipynb", new_source: WHSEC }), "deny");
     assert.equal(other("apply_patch", { command: "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch" }), "deny");
     assert.equal(other("apply_patch", { command: `*** Begin Patch\n*** Update File: a.js\n-${TOKEN}\n+x\n*** End Patch` }), "none", "removing a secret");
+
+    // Tracked .npmrc without secrets is readable/writable; gitignored .npmrc is blocked for both Read and Write.
+    const npmRepo = repo("feat/npmrc");
+    write(npmRepo, ".npmrc", "shamefully-hoist=true\n");
+    assert.equal(ask({ tool_name: "Read", tool_input: { file_path: path.join(npmRepo, ".npmrc") }, cwd: npmRepo }), "none");
+    assert.equal(ask({ tool_name: "Write", tool_input: { file_path: path.join(npmRepo, ".npmrc"), content: "shamefully-hoist=true\n" }, cwd: npmRepo }), "none");
+    write(npmRepo, ".gitignore", ".npmrc\n");
+    assert.equal(ask({ tool_name: "Read", tool_input: { file_path: path.join(npmRepo, ".npmrc") }, cwd: npmRepo }), "deny");
+    assert.equal(ask({ tool_name: "Write", tool_input: { file_path: path.join(npmRepo, ".npmrc"), content: "shamefully-hoist=true\n" }, cwd: npmRepo }), "deny");
 
     const claudeSettings = JSON.parse(fs.readFileSync(path.join(kit, ".claude/settings.json"), "utf8"));
     assert.ok(!claudeSettings.permissions.deny.includes("Read(./.env.*)"), "must not block .env.example");
@@ -221,6 +356,50 @@ describe("secret check", () => {
     assert.equal(res.status, 1);
     assert.match(res.stderr, /tricky\.txt:3:/);
   });
+  test("catches secrets in UTF-16LE/BE files and -diff files on both staged and commit ranges", () => {
+    const dir = repo("feat/enc");
+    // UTF-16LE with BOM and secret on line 2 (tests the 0x0A 0x00 split offset!)
+    const leContent = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`header=ok\r\ntoken=${TOKEN}\r\n`, "utf16le")]);
+    fs.writeFileSync(path.join(dir, "win.txt"), leContent);
+    // UTF-16BE with BOM
+    const beBody = Buffer.from(`header=ok\nkey=${WHSEC}\n`, "utf16le");
+    beBody.swap16();
+    fs.writeFileSync(path.join(dir, "be.txt"), Buffer.concat([Buffer.from([0xfe, 0xff]), beBody]));
+    // -diff in .gitattributes
+    write(dir, ".gitattributes", "*.nodiff -diff\n");
+    write(dir, "hidden.nodiff", `secret=${NPM_TOK}\n`);
+    git(dir, "add", ".");
+    const staged = scan(dir);
+    assert.equal(staged.status, 1);
+    assert.match(staged.stderr, /win\.txt:2: .*GitHub token/);
+    assert.match(staged.stderr, /be\.txt:2: .*Stripe webhook secret/);
+    assert.match(staged.stderr, /hidden\.nodiff:1: .*npm token/);
+
+    git(dir, "commit", "-qm", "binary secrets");
+    const rangeRes = scan(dir, "HEAD~1..HEAD");
+    assert.equal(rangeRes.status, 1);
+    assert.match(rangeRes.stderr, /win\.txt:2:/);
+    assert.match(rangeRes.stderr, /be\.txt:2:/);
+    assert.match(rangeRes.stderr, /hidden\.nodiff:1:/);
+  });
+  test("allows dev database URLs and reviewed secret-guard: allow lines", () => {
+    const dir = repo("feat/devdb");
+    write(
+      dir,
+      "docker-compose.yml",
+      [
+        "services:",
+        "  app:",
+        "    environment:",
+        "      - DATABASE_URL=postgres://postgres:postgres@localhost:5432/app",
+        "      - COMPOSE_DB=postgres://postgres:postgres@db:5432/app",
+        "      - PROD_TEMPLATE=postgres://$USER:$PASS@prod.example.com:5432/app",
+        `      - TEST_FIXTURE=${DB_URI} # secret-guard: allow`,
+      ].join("\n") + "\n"
+    );
+    git(dir, "add", ".");
+    assert.equal(scan(dir).status, 0);
+  });
   test("fails when it can't read the change", () => assert.equal(scan(repo(), "no-such-ref...HEAD").status, 2));
 });
 
@@ -268,9 +447,17 @@ function fakeGh() {
   write(bin, "gh", `#!${process.execPath}
 const fs = require("fs"), args = process.argv.slice(2), e = process.env;
 if (args[0] === "pr") { if (!e.PR) process.exit(1); console.log(e.PR); }
-else if (args[1] === "repos/{owner}/{repo}") { if (e.FAIL_API) { console.error("HTTP 403"); process.exit(1); } console.log('{"full_name":"o/r","default_branch":"main"}'); }
-else if (args.includes("PUT")) fs.writeFileSync(e.SENT, fs.readFileSync(0));
-else console.log(e.LIVE || "{}");
+else if (args[1] === "repos/{owner}/{repo}") {
+  if (e.FAIL_API) { console.error("HTTP 403"); process.exit(1); }
+  console.log(JSON.stringify({ full_name: "o/r", default_branch: e.DEFAULT_BRANCH || "main" }));
+} else if (args.includes("PUT")) {
+  if (e.URL_OUT) fs.writeFileSync(e.URL_OUT, args.find((a) => a.startsWith("repos/")) || "");
+  fs.writeFileSync(e.SENT, fs.readFileSync(0));
+} else {
+  const hasSent = e.SENT && fs.existsSync(e.SENT);
+  if (!hasSent && e.EXISTING === "404") { console.error("HTTP 404: Branch not protected"); process.exit(1); }
+  console.log(!hasSent && e.EXISTING ? e.EXISTING : (e.LIVE || "{}"));
+}
 `);
   fs.chmodSync(path.join(bin, "gh"), 0o755);
   return { ...ENV, PATH: `${bin}${path.delimiter}${ENV.PATH}` };
@@ -283,7 +470,7 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     const origin = `${dir}.git`;
     git(temp, "clone", "-q", "--bare", dir, origin);
     git(dir, "remote", "add", "origin", origin);
-    write(dir, ".gitignore", ".env\n.env.*\n*.key\n*.pem\nnode_modules/\n.venv/\nout/\n.worktrees/\n");
+    write(dir, ".gitignore", ".env\n.env.*\n*.key\n*.pem\ndata/\n.claude/settings.local.json\nCLAUDE.local.md\nnode_modules/\n.venv/\nout/\n.tmp/\n.worktrees/\n");
     fs.cpSync(path.join(kit, ".agents", "skills"), path.join(dir, ".agents", "skills"), { recursive: true });
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "setup");
@@ -309,10 +496,18 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     const p = project();
     assert.notEqual(branch(p, "feat/login"), branch(p, "fix/login"));
   });
-  test("removes a merged branch, and leaves the main folder's branch alone", () => {
+  test("removes a merged branch, allows build/identical ignored files (including >1MB), and leaves the main folder's branch alone", () => {
     const p = project();
+    const bigBuf = Buffer.alloc(1200 * 1024, 0x41);
+    write(p.dir, "data/shared.sqlite", "same-bytes");
+    fs.mkdirSync(path.join(p.dir, "data"), { recursive: true });
+    fs.writeFileSync(path.join(p.dir, "data/large-same.bin"), bigBuf);
     const folder = branch(p, "feat/a");
     write(folder, "out/bundle.js", "build output");
+    write(folder, ".tmp/logs/run.log", "ephemeral log");
+    write(folder, "data/shared.sqlite", "same-bytes");
+    fs.mkdirSync(path.join(folder, "data"), { recursive: true });
+    fs.writeFileSync(path.join(folder, "data/large-same.bin"), bigBuf);
     git(p.dir, "checkout", "-qb", "my-work");
     const res = wt(p.dir, ["cleanup", "feat/a"], MERGED);
     assert.equal(res.status, 0, res.stderr);
@@ -321,8 +516,13 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     assert.equal(git(p.origin, "branch", "--list", "feat/a"), "");
     assert.equal(git(p.dir, "branch", "--show-current"), "my-work");
   });
-  test("stops and lists unsaved files, local .env/.key/.pem secrets and extra commits", () => {
+  test("stops and lists unsaved files, ignored local data/configs/secrets, >1MB modified files, and extra commits", () => {
     const p = project();
+    const bigA = Buffer.alloc(1200 * 1024, 0x41);
+    const bigB = Buffer.alloc(1200 * 1024, 0x41);
+    bigB[bigB.length - 1] = 0x42;
+    fs.mkdirSync(path.join(p.dir, "data"), { recursive: true });
+    fs.writeFileSync(path.join(p.dir, "data/large-diff.bin"), bigA);
     const folder = branch(p, "feat/b");
     write(folder, "extra.txt", "x");
     git(folder, "add", ".");
@@ -330,15 +530,39 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     write(folder, "notes/draft.md", "x");
     write(folder, ".env", "A=1");
     write(folder, "dev.key", "secret-key");
-    write(folder, "out/DEV.KEY", "upper-secret-key");
+    write(folder, "data/DEV.KEY", "upper-secret-key");
     write(folder, ".env.local/secret.txt", "B=2");
+    write(folder, "data/dev.sqlite", "local-db");
+    write(folder, "data/customer-notes.txt", "customer notes");
+    write(folder, ".claude/settings.local.json", '{"local":true}');
+    write(folder, "CLAUDE.local.md", "local notes");
+    fs.writeFileSync(path.join(folder, "data/large-diff.bin"), bigB);
     const res = wt(p.dir, ["cleanup", "feat/b"], MERGED);
     assert.equal(res.status, 1);
-    for (const lost of [/STOPPED: nothing was deleted/, /notes\/draft\.md/, /!! \.env/, /!! dev\.key/, /!! out\/DEV\.KEY/, /!! \.env\.local\/secret\.txt/, /late fix/]) {
+    for (const lost of [
+      /STOPPED: nothing was deleted/, /notes\/draft\.md/, /!! \.env/, /!! dev\.key/, /!! data\/DEV\.KEY/,
+      /!! \.env\.local\/secret\.txt/, /!! data\/dev\.sqlite/, /!! data\/customer-notes\.txt/,
+      /!! \.claude\/settings\.local\.json/, /!! CLAUDE\.local\.md/, /!! data\/large-diff\.bin/, /late fix/,
+    ]) {
       assert.match(res.stderr, lost);
     }
-    assert.ok(fs.existsSync(path.join(folder, "out/DEV.KEY")));
+    assert.ok(fs.existsSync(path.join(folder, "data/dev.sqlite")));
     assert.notEqual(git(p.dir, "branch", "--list", "feat/b"), "");
+  });
+  test("cleanup succeeds when kit was installed and committed before init-workflow ran", () => {
+    const p = project();
+    assert.equal(node("scripts/install.mjs", [p.dir], kit).status, 0);
+    git(p.dir, "add", ".");
+    git(p.dir, "commit", "-qm", "install kit before init");
+    git(p.dir, "push", "-q", "origin", "main");
+    const init = run(process.execPath, [path.join(p.dir, "scripts/init-workflow.mjs")], p.dir);
+    assert.equal(init.status, 0, init.stdout + init.stderr);
+    assert.equal(git(p.dir, "status", "--porcelain"), "", ".claude/skills must not show as untracked");
+    const folder = branch(p, "feat/clean-link");
+    assert.equal(git(folder, "status", "--porcelain"), "");
+    const res = wt(p.dir, ["cleanup", "feat/clean-link"], MERGED);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(!fs.existsSync(folder));
   });
   test("cleans up a worktree with large node_modules and .venv/*.pem without ENOBUFS or false blocks", () => {
     const p = project();
@@ -386,23 +610,85 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
 });
 
 describe("GitHub protection", () => {
-  test("requires the checks that CI really creates", async () => {
-    const { REQUIRED_CHECKS } = await import("../../scripts/protect-main.mjs");
+  test("requires the checks that CI really creates and parses YAML triggers accurately", async () => {
+    const { REQUIRED_CHECKS, ciCoversBranch } = await import("../../scripts/protect-main.mjs");
     const ci = fs.readFileSync(path.join(kit, ".github/workflows/ci-guardrails.yml"), "utf8");
     const [, name] = /^    name: (.+)$/m.exec(ci);
     const systems = /os: \[(.+)\]/.exec(ci)[1].split(", ");
     assert.deepEqual(REQUIRED_CHECKS, systems.map((os) => name.replace("${{ matrix.os }}", os)));
+    assert.equal(ciCoversBranch(ci, "main"), true);
+    assert.equal(ciCoversBranch(ci, "develop"), true);
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches: [main, master]\n", "develop"), false);
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches:\n      - develop\n", "develop"), true);
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches:\n    - develop\n", "develop"), true, "0-indent YAML sequence");
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches-ignore:\n    - develop\n", "develop"), false, "0-indent branches-ignore must reject");
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches-ignore: [develop]\n", "develop"), false);
+    assert.equal(ciCoversBranch("on:\n  - push\n  - pull_request\n", "develop"), true);
+    assert.equal(ciCoversBranch('on: "pull_request"\n', "develop"), true);
+    assert.equal(ciCoversBranch("on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        description: x\n", "main"), false, "nested input must not match on.pull_request");
   });
-  test("sends real JSON types, and only reports success after reading it back", { skip: isWin && "needs a stand-in for gh" }, () => {
-    const sent = path.join(temp, "sent.json");
-    const live = { required_pull_request_reviews: {}, enforce_admins: { enabled: true }, required_status_checks: { contexts: ["workflow-guardrails (ubuntu-latest)", "workflow-guardrails (windows-latest)"] } };
-    const go = (LIVE) => node("scripts/protect-main.mjs", [], kit, { env: { ...fakeGh(), SENT: sent, LIVE: JSON.stringify(LIVE) } });
-    assert.equal(go(live).status, 0);
-    const body = JSON.parse(fs.readFileSync(sent, "utf8"));
-    assert.equal(body.enforce_admins, true);
-    assert.equal(body.restrictions, null);
-    assert.ok(Array.isArray(body.required_status_checks.contexts));
-    assert.equal(go({}).status, 1);
+  test("sends real JSON types, merges stricter settings with app_id and principals, URL-encodes branch, and stops if CI skips default branch", { skip: isWin && "needs a stand-in for gh" }, () => {
+    const live = { required_pull_request_reviews: {}, enforce_admins: { enabled: true }, required_status_checks: { checks: [{ context: "workflow-guardrails (ubuntu-latest)", app_id: 15368 }, { context: "workflow-guardrails (windows-latest)", app_id: 15368 }] } };
+    const sent1 = path.join(temp, "sent-1.json");
+    const urlOut = path.join(temp, "url-1.txt");
+    const res1 = node("scripts/protect-main.mjs", [], kit, { env: { ...fakeGh(), DEFAULT_BRANCH: "release/main", SENT: sent1, URL_OUT: urlOut, EXISTING: "404", LIVE: JSON.stringify(live) } });
+    assert.equal(res1.status, 0, res1.stderr);
+    assert.equal(fs.readFileSync(urlOut, "utf8"), "repos/o/r/branches/release%2Fmain/protection");
+    const body1 = JSON.parse(fs.readFileSync(sent1, "utf8"));
+    assert.equal(body1.enforce_admins, true);
+    assert.equal(body1.restrictions, null);
+    assert.ok(Array.isArray(body1.required_status_checks.checks));
+    assert.equal(body1.required_status_checks.contexts, undefined);
+
+    // Preserves stricter existing branch protection settings including app_id pinning and principals.
+    const sent2 = path.join(temp, "sent-2.json");
+    const stricter = {
+      required_status_checks: {
+        strict: false,
+        checks: [
+          { context: "lint", app_id: 15368 },
+          { context: "workflow-guardrails (ubuntu-latest)", app_id: 15368 },
+        ],
+      },
+      enforce_admins: { enabled: false },
+      required_pull_request_reviews: {
+        required_approving_review_count: 2,
+        dismiss_stale_reviews: true,
+        require_code_owner_reviews: true,
+        dismissal_restrictions: { users: [{ login: "alice" }], teams: [{ slug: "core" }], apps: [{ slug: "ci-bot" }] },
+      },
+      restrictions: { users: [{ login: "bob" }], teams: [], apps: [] },
+      required_linear_history: { enabled: true },
+      required_conversation_resolution: { enabled: true },
+    };
+    const res2 = node("scripts/protect-main.mjs", [], kit, { env: { ...fakeGh(), SENT: sent2, EXISTING: JSON.stringify(stricter), LIVE: JSON.stringify(live) } });
+    assert.equal(res2.status, 0, res2.stderr);
+    const body2 = JSON.parse(fs.readFileSync(sent2, "utf8"));
+    assert.equal(body2.required_pull_request_reviews.required_approving_review_count, 2);
+    assert.equal(body2.required_pull_request_reviews.dismiss_stale_reviews, true);
+    assert.equal(body2.required_pull_request_reviews.require_code_owner_reviews, true);
+    assert.deepEqual(body2.required_pull_request_reviews.dismissal_restrictions, { users: ["alice"], teams: ["core"], apps: ["ci-bot"] });
+    assert.deepEqual(body2.restrictions, { users: ["bob"], teams: [], apps: [] });
+    assert.equal(body2.required_linear_history, true);
+    assert.equal(body2.required_conversation_resolution, true);
+    assert.deepEqual(body2.required_status_checks.checks, [
+      { context: "lint", app_id: 15368 },
+      { context: "workflow-guardrails (ubuntu-latest)", app_id: 15368 },
+      { context: "workflow-guardrails (windows-latest)" },
+    ]);
+
+    // Fails when readback is incomplete.
+    const sent3 = path.join(temp, "sent-3.json");
+    assert.equal(node("scripts/protect-main.mjs", [], kit, { env: { ...fakeGh(), SENT: sent3, EXISTING: "404", LIVE: "{}" } }).status, 1);
+
+    // Refuses to lock a repo whose default branch isn't covered by ci-guardrails.yml.
+    const narrowRepo = repo("develop");
+    write(narrowRepo, ".github/workflows/ci-guardrails.yml", "name: CI\non:\n  pull_request:\n    branches: [main, master]\n");
+    const sent4 = path.join(temp, "sent-4.json");
+    const locked = node("scripts/protect-main.mjs", [], narrowRepo, { env: { ...fakeGh(), DEFAULT_BRANCH: "develop", SENT: sent4, EXISTING: "404", LIVE: JSON.stringify(live) } });
+    assert.equal(locked.status, 1);
+    assert.match(locked.stderr, /does not run on pull requests to 'develop'/);
+    assert.ok(!fs.existsSync(sent4), "must not call PUT when CI does not cover default branch");
   });
 });
 
@@ -429,6 +715,7 @@ describe("installer", () => {
     assert.match(read("AGENTS.md"), /run-quiet/);
     assert.ok(!read("AGENTS.md").includes("kit-only:start"), "kit-only template note is stripped on install");
     assert.match(read("CLAUDE.md"), /^@AGENTS\.md$/m);
+    assert.ok(!fs.existsSync(path.join(dir, "LICENSE")), "LICENSE is skipped on install");
     assert.notEqual(run("git", ["check-ignore", "dist/public.js"], dir).status, 0, "!dist/public.js negation stays intact");
     const settings = JSON.parse(read(".claude/settings.json"));
     assert.equal(settings.model, "opus");
@@ -437,11 +724,100 @@ describe("installer", () => {
     assert.match(res.stdout, /Left alone[\s\S]*\.githooks\/pre-commit/);
     assert.ok(fs.existsSync(path.join(dir, "docs/wiki/decisions/_template.md")));
     assert.deepEqual(fs.readdirSync(path.join(dir, "docs/wiki/decisions")), ["_template.md"]);
+    assert.ok(fs.existsSync(path.join(dir, ".agents/kit-manifest.json")));
 
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "kit");
     install(dir);
     assert.equal(git(dir, "status", "--porcelain"), "", "a second run changes nothing");
+  });
+  test("upgrades unedited kit files cleanly, replaces kit hooks in place, preserves custom hooks/edits, and passes doctor", () => {
+    const dir = repo();
+    // Simulate a pre-manifest installation from an earlier kit commit plus user customizations.
+    const oldCommit = git(kit, "rev-list", "--max-parents=0", "HEAD").split(/\r?\n/)[0];
+    const oldHook = git(kit, "show", `${oldCommit}:scripts/run-quiet.sh`);
+    write(dir, "scripts/run-quiet.sh", oldHook + "\n");
+    write(dir, "scripts/harvest-debt.mjs", "// my customized harvester\n");
+    write(dir, ".claude/settings.json", JSON.stringify({
+      permissions: { deny: ["Read(./.env)", "Read(./.env.*)", "Read(./my-secret)"] },
+      hooks: {
+        PreToolUse: [
+          { matcher: "Bash", hooks: [{ type: "command", command: "echo user-hook" }] },
+          {
+            matcher: "Bash|Read|Write|Edit",
+            hooks: [
+              { type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.agents/hooks/pre_tool_use.mjs"', timeout: 10 },
+              { type: "command", command: "echo shared-matcher-hook" },
+            ],
+          },
+        ],
+      },
+    }, null, 2));
+    write(dir, ".agents/hooks.json", JSON.stringify({
+      "workflow-guard-and-rtk": {
+        enabled: true,
+        PreToolUse: [{ matcher: "run_command|view_file", hooks: [{ type: "command", command: "node ./hooks/pre_tool_use.mjs", timeout: 10 }] }],
+      },
+      "my-custom-hook": { enabled: true, PostToolUse: [] },
+    }, null, 2));
+
+    const res = install(dir);
+    assert.equal(res.status, 0, res.stderr);
+    const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+    // Unedited older kit file updated; user-customized file preserved and listed.
+    assert.equal(read("scripts/run-quiet.sh"), fs.readFileSync(path.join(kit, "scripts/run-quiet.sh"), "utf8"));
+    assert.equal(read("scripts/harvest-debt.mjs"), "// my customized harvester\n");
+    assert.match(res.stdout, /Left alone[\s\S]*scripts\/harvest-debt\.mjs/);
+    // Claude settings: kit hook replaced in place (no duplicate), both user hooks (separate & shared matcher) preserved, retired Read(./.env.*) removed.
+    const claude = JSON.parse(read(".claude/settings.json"));
+    const preCmds = claude.hooks.PreToolUse.flatMap((g) => g.hooks.map((h) => h.command));
+    assert.equal(preCmds.filter((c) => c.includes("pre_tool_use.mjs")).length, 1);
+    assert.ok(preCmds.includes("echo user-hook"));
+    assert.ok(preCmds.includes("echo shared-matcher-hook"));
+    assert.match(claude.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes("pre_tool_use.mjs"))).matcher, /NotebookEdit/);
+    assert.ok(!claude.permissions.deny.includes("Read(./.env.*)"));
+    assert.ok(claude.permissions.deny.includes("Read(./my-secret)"));
+    // Antigravity hooks: workflow-guard-and-rtk migrated to workflow-guard with active tool names, custom hook kept.
+    const agy = JSON.parse(read(".agents/hooks.json"));
+    assert.ok(!("workflow-guard-and-rtk" in agy));
+    assert.ok("workflow-guard" in agy && "my-custom-hook" in agy);
+    assert.match(agy["workflow-guard"].PreToolUse[0].matcher, /read_file/);
+    // Upgraded project passes init + doctor.
+    const init = run(process.execPath, [path.join(dir, "scripts/init-workflow.mjs")], dir);
+    assert.equal(init.status, 0, init.stdout + init.stderr);
+
+    // Manifest-tracked upgrade: simulate older manifest hash on an unedited file and verify upgrade updates it.
+    const manifestPath = path.join(dir, ".agents/kit-manifest.json");
+    const manifest = JSON.parse(read(".agents/kit-manifest.json"));
+    write(dir, "scripts/doctor.sh", "#!/usr/bin/env bash\n# old version\n");
+    const oldBuf = fs.readFileSync(path.join(dir, "scripts/doctor.sh"));
+    manifest.files["scripts/doctor.sh"] = `sha256:${crypto.createHash("sha256").update(oldBuf).digest("hex")}`;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+    const up = install(dir);
+    assert.equal(up.status, 0, up.stderr);
+    assert.match(up.stdout, /Updated 1 unedited kit file/);
+    assert.equal(read("scripts/doctor.sh"), fs.readFileSync(path.join(kit, "scripts/doctor.sh"), "utf8"));
+  });
+  test("does not write through CLAUDE.md symlink to AGENTS.md and doctor accepts symlink", { skip: isWin && "symlink needs dev mode" }, () => {
+    const dir = repo();
+    write(dir, "AGENTS.md", "# Project rules\n");
+    fs.symlinkSync("AGENTS.md", path.join(dir, "CLAUDE.md"));
+    const res = install(dir);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(fs.lstatSync(path.join(dir, "CLAUDE.md")).isSymbolicLink(), "CLAUDE.md remains a symlink");
+    assert.ok(!/^@AGENTS\.md$/m.test(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8")), "AGENTS.md must not get @AGENTS.md appended");
+    const init = run(process.execPath, [path.join(dir, "scripts/init-workflow.mjs")], dir);
+    assert.equal(init.status, 0, init.stdout + init.stderr);
+  });
+  test("never copies untracked files from a kit clone into the target", () => {
+    const kitCopy = path.join(temp, "kit-clone");
+    git(temp, "clone", "-q", kit, kitCopy);
+    fs.copyFileSync(path.join(kit, "scripts/install.mjs"), path.join(kitCopy, "scripts/install.mjs"));
+    write(kitCopy, "docs/raw/private-scratch.md", "do not copy\n");
+    const dir = repo();
+    const res = run(process.execPath, [path.join(kitCopy, "scripts/install.mjs"), dir], kitCopy);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(!fs.existsSync(path.join(dir, "docs/raw/private-scratch.md")));
   });
   test("strips kit-only block, stays idempotent across CRLF/edits, and preserves !.env.example", () => {
     const dir = repo();
@@ -483,7 +859,8 @@ describe("setup and doctor", () => {
     "Git hooks removed": (d) => remove(d, ".githooks"),
     "CI removed": (d) => remove(d, ".github"),
     "Antigravity hooks turned off": (d) => edit(d, ".agents/hooks.json", (s) => s.replaceAll("true", "false")),
-    "Antigravity file tools not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|view_file", "")),
+    "Antigravity active read_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|read_file", "")),
+    "Antigravity legacy view_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|view_file", "")),
     "Claude Code hooks removed": (d) => write(d, ".claude/settings.json", "{}"),
     "context watchdog broken": (d) => write(d, ".agents/hooks/context_watchdog.mjs", "syntax error"),
     "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
@@ -507,6 +884,15 @@ describe("setup and doctor", () => {
     const results = await Promise.all(copies.map(async ({ name, copy }) => [name, await doctor(copy)]));
     const expected = copies.map(({ name }) => [name, name === "untouched" ? 0 : 1]);
     assert.deepEqual(results, expected);
+  });
+
+  test("doctor warns when template kit-only block remains outside the kit repo", () => {
+    const dir = installed();
+    assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
+    write(dir, "AGENTS.md", fs.readFileSync(path.join(kit, "AGENTS.md"), "utf8"));
+    const res = inProject(dir, "doctor.mjs");
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /\[WARN\].*kit-only:start/);
   });
 
   test("setup keeps a project's own Git hooks and doctor rejects commented/incomplete custom hooks", () => {
@@ -590,7 +976,40 @@ describe("wiki-lint and harvest-debt", () => {
   });
 });
 
-describe("offline HTML templates", () => {
+describe("offline HTML templates and license", () => {
+  function runTemplateScript(rel) {
+    const html = fs.readFileSync(path.join(kit, rel), "utf8");
+    const mainScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).at(-1);
+    const elems = new Map();
+    const makeEl = () => ({
+      value: "", textContent: "", innerHTML: "", className: "", style: {}, dataset: {},
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => true },
+      addEventListener() {}, setAttribute() {}, getAttribute: () => null, scrollIntoView() {}, focus() {},
+      closest: () => makeEl(),
+    });
+    const getEl = (id) => (elems.has(id) ? elems.get(id) : (elems.set(id, makeEl()), elems.get(id)));
+    const store = new Map();
+    const ctx = vm.createContext({
+      document: {
+        getElementById: getEl,
+        documentElement: makeEl(),
+        activeElement: null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: () => ({ click() {} }),
+      },
+      localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+      matchMedia: () => ({ matches: false }),
+      CSS: { escape: (s) => s },
+      navigator: {},
+      setTimeout, clearTimeout,
+      URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
+      Blob: class {},
+    });
+    vm.runInContext(`${mainScript}\nglobalThis.__test = { state, ${rel.includes("picker") ? "payload, markdown" : "buildPayload, analyzeMerge, buildMergedMarkdown"} };`, ctx);
+    return ctx.__test;
+  }
+
   for (const rel of [
     ".agents/skills/exploratory-interview/resources/interview-template.html",
     ".agents/skills/ui-option-picker/resources/ui-picker-template.html",
@@ -609,4 +1028,49 @@ describe("offline HTML templates", () => {
       assert.ok(!/\b(?:confirm|prompt)\s*\(/.test(noComments), "must not use sandbox-blocked confirm() or prompt()");
     });
   }
+
+  test("ui-picker-template exports no picked option until the user selects one", () => {
+    const t = runTemplateScript(".agents/skills/ui-option-picker/resources/ui-picker-template.html");
+    assert.equal(t.payload().picked_id, null);
+    assert.equal(t.payload().picked_name, null);
+    assert.match(t.markdown(), /\*None selected\*/);
+    assert.ok(!t.markdown().includes("Option A"));
+    t.state.picked = "B";
+    assert.equal(t.payload().picked_id, "B");
+    assert.match(t.markdown(), /Option B/);
+  });
+
+  test("interview-template merge preserves note-only responses, omits blank local form, and deduplicates self-imports", () => {
+    const t = runTemplateScript(".agents/skills/exploratory-interview/resources/interview-template.html");
+    const teammate = {
+      schema: "agentic-exploratory-interview/v1",
+      interview_id: "project-discovery-template",
+      exported_at: "2026-12-27T10:00:00.000Z",
+      respondent: { name: "Alex", role: "pm", role_label: "Product / Founder" },
+      responses: {
+        Q1: { question: "Goal", type: "single", selected_ids: [], selected_labels: [], filled_by_default: false, note: "Needs legal sign-off" },
+      },
+    };
+    // Blank local form + 1 teammate import with note only -> Participants: 1, note preserved.
+    t.state.imports = [teammate];
+    const md1 = t.buildMergedMarkdown();
+    assert.match(md1, /- \*\*Participants:\*\* 1\b/);
+    assert.match(md1, /Notes only \(1\)/);
+    assert.match(md1, /Needs legal sign-off/);
+
+    // Fill local form and also import own exported JSON (with a different timestamp) -> still counted once.
+    t.state.name = "Jordan";
+    t.state.answers.Q1 = "mvp";
+    const ownExport = { ...t.buildPayload(), exported_at: "2026-12-27T09:00:00.000Z" };
+    t.state.imports = [ownExport, teammate];
+    const md2 = t.buildMergedMarkdown();
+    assert.match(md2, /- \*\*Participants:\*\* 2\b/);
+    assert.match(md2, /Jordan/);
+    assert.match(md2, /Needs legal sign-off/);
+  });
+
+  test("repository includes an MIT LICENSE file", () => {
+    const text = fs.readFileSync(path.join(kit, "LICENSE"), "utf8");
+    assert.match(text, /MIT License/);
+  });
 });

@@ -9,7 +9,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { isSecretFile } from "../.agents/hooks/lib/secrets.mjs";
 import { linkSkills } from "./lib/link-skills.mjs";
 
 const TYPES = ["feat", "fix", "refactor", "docs", "chore", "test", "ci"];
@@ -65,42 +64,100 @@ function findWorktree(branch) {
   return null;
 }
 
-function readRegularFile(file) {
+const IGNORED_NOISE_DIRS = [
+  "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox",
+  "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", ".parcel-cache", ".vite", ".angular",
+  ".gradle", "target", "coverage", ".nyc_output", ".tmp", ".worktrees",
+];
+const IGNORED_NOISE_FILES = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
+
+function isManagedSkillLink(dir, rel) {
+  const posix = rel.replace(/\\/g, "/");
+  if (posix !== ".claude/skills" && !posix.startsWith(".claude/skills/")) return false;
+  const shared = path.join(dir, ".agents", "skills");
+  const top = path.join(dir, ".claude", "skills");
   try {
-    return fs.statSync(file).isFile() ? fs.readFileSync(file) : null;
-  } catch {
-    return null;
+    const topStat = fs.lstatSync(top);
+    if (topStat.isSymbolicLink() && fs.realpathSync(top) === fs.realpathSync(shared)) return true;
+    const parts = posix.split("/");
+    if (parts.length >= 3) {
+      const sub = path.join(top, parts[2]);
+      const subStat = fs.lstatSync(sub);
+      if (subStat.isSymbolicLink() && fs.realpathSync(sub) === fs.realpathSync(path.join(shared, parts[2]))) return true;
+    }
+  } catch {}
+  return false;
+}
+
+function filesEqual(a, b, size) {
+  if (size <= 1024 * 1024) return fs.readFileSync(a).equals(fs.readFileSync(b));
+  const chunk = 64 * 1024;
+  const bufA = Buffer.allocUnsafe(chunk);
+  const bufB = Buffer.allocUnsafe(chunk);
+  let fdA = null;
+  let fdB = null;
+  try {
+    fdA = fs.openSync(a, "r");
+    fdB = fs.openSync(b, "r");
+    let pos = 0;
+    while (pos < size) {
+      const nA = fs.readSync(fdA, bufA, 0, chunk, pos);
+      const nB = fs.readSync(fdB, bufB, 0, chunk, pos);
+      if (nA !== nB || !bufA.subarray(0, nA).equals(bufB.subarray(0, nB))) return false;
+      if (nA === 0) break;
+      pos += nA;
+    }
+    return true;
+  } finally {
+    if (fdA !== null) fs.closeSync(fdA);
+    if (fdB !== null) fs.closeSync(fdB);
   }
 }
 
-const IGNORED_NOISE_DIRS = ["node_modules", ".venv", "venv", "dist", "build", ".next", "target"];
+function differsFromMain(dir, rel) {
+  const localPath = path.join(dir, rel);
+  let localStat;
+  try {
+    localStat = fs.lstatSync(localPath);
+  } catch {
+    return false;
+  }
+  if (!localStat.isFile()) return false;
+  const mainPath = path.join(mainRoot, rel);
+  try {
+    const mainStat = fs.lstatSync(mainPath);
+    if (!mainStat.isFile() || mainStat.size !== localStat.size) return true;
+    return !filesEqual(localPath, mainPath, localStat.size);
+  } catch {
+    return true;
+  }
+}
 
-/** Files in the worktree that exist nowhere else (tracked/untracked changes plus ignored secret files). */
+/** Files in the worktree that exist nowhere else (tracked/untracked changes plus non-build ignored files). */
 function unsavedFiles(dir) {
   const dirty = lines(git(["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"], dir));
-  // Query ignored secret files directly while excluding dependency/build trees (e.g. .venv certifi/*.pem, node_modules fixtures).
+  // List every ignored file outside known dependency/build/cache trees so local data & configs aren't silently deleted.
   const excludes = IGNORED_NOISE_DIRS.map((d) => `:(exclude,glob)**/${d}/**`);
-  const ignoredSecrets = lines(
-    git(
-      [
-        "-c", "core.quotePath=false", "ls-files", "--others", "--ignored", "--exclude-standard",
-        "--",
-        ":(glob,icase)**/.env", ":(glob,icase)**/.env.*", ":(glob,icase)**/.env/**", ":(glob,icase)**/.env.*/**",
-        ":(glob,icase)**/*.pem", ":(glob,icase)**/*.key",
-        ...excludes,
-      ],
-      dir
-    )
-  )
+  const listed = run(
+    "git",
+    ["-c", "core.quotePath=false", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ".", ...excludes],
+    dir
+  );
+  if (listed.status !== 0) {
+    const raw = (listed.stderr || listed.error?.message || "git ls-files failed").trim();
+    fail(raw.length > 2000 ? `${raw.slice(0, 2000)}… [truncated]` : raw);
+  }
+  const ignored = listed.stdout
+    .split("\0")
+    .filter(Boolean)
     .filter((file) => {
-      if (!isSecretFile(file)) return false;
-      const local = readRegularFile(path.join(dir, file));
-      if (!local) return false;
-      const mainCopy = readRegularFile(path.join(mainRoot, file));
-      return !mainCopy || !local.equals(mainCopy);
+      const base = path.posix.basename(file.replace(/\\/g, "/")).toLowerCase();
+      if (IGNORED_NOISE_FILES.has(base)) return false;
+      if (isManagedSkillLink(dir, file)) return false;
+      return differsFromMain(dir, file);
     })
     .map((file) => `!! ${file}`);
-  return [...dirty, ...ignoredSecrets];
+  return [...dirty, ...ignored];
 }
 
 /** The pull request's state, and the commits on `branch` that it doesn't contain. */
@@ -182,7 +239,7 @@ const commands = {
       }
     }
 
-    // Without --force, git also refuses to delete unsaved files, so a mistake above still can't lose them.
+    // Without --force, git refuses to delete tracked/untracked changes; unsavedFiles() above also guards ignored files.
     if (dir) git(["worktree", "remove", ...(abandon ? ["--force"] : []), dir]);
     if (exists) git(["branch", "-D", branch]);
     if (hasOrigin && gitOk(["ls-remote", "--exit-code", "--heads", "origin", branch])) {

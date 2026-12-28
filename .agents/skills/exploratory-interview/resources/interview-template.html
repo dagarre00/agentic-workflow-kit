@@ -287,28 +287,67 @@
       return out.join("\n").trim();
     }
 
-    function analyzeMerge() {
-      const sets = [buildPayload(), ...state.imports];
-      return INTERVIEW_CONFIG.questions.map(q => {
-        const entries = sets.map(s => ({ who: `${s.respondent.name} (${s.respondent.role_label})`, r: s.responses?.[q.id] })).filter(e => e.r && e.r.selected_ids?.length);
-        if (!entries.length) return { q, entries, status: "unanswered", label: "Unanswered" };
-        if (entries.length === 1) return { q, entries, status: "single", label: "Single response (1)" };
-        if (q.type === "single") {
-          const uniq = new Set(entries.map(e => e.r.selected_ids[0]));
-          return { q, entries, status: uniq.size === 1 ? "consensus" : "conflict", label: uniq.size === 1 ? `Consensus (${entries.length})` : `Conflict (${uniq.size})` };
-        }
-        const sigs = new Set(entries.map(e => [...e.r.selected_ids].sort().join("|")));
-        return { q, entries, status: sigs.size === 1 ? "consensus" : "partial", label: sigs.size === 1 ? `Consensus (${entries.length})` : `Divergent (${sigs.size} sets)` };
+    function hasContent(p) {
+      return Object.values(p?.responses || {}).some(r => r && (r.selected_ids?.length > 0 || (r.note || "").trim().length > 0));
+    }
+
+    function payloadSig(p) {
+      const norm = INTERVIEW_CONFIG.questions.map(q => {
+        const r = p?.responses?.[q.id];
+        return [q.id, [...(r?.selected_ids || [])].sort(), (r?.note || "").trim()];
       });
+      return JSON.stringify([p?.respondent?.name || "", p?.respondent?.role || "", norm]);
+    }
+
+    function mergeSets() {
+      const sets = [];
+      const local = buildPayload();
+      const localSig = hasContent(local) ? payloadSig(local) : null;
+      if (localSig) sets.push(local);
+      const seenImports = new Set();
+      for (const imp of state.imports) {
+        if (!hasContent(imp)) continue;
+        const sig = payloadSig(imp);
+        if (localSig && sig === localSig) continue;
+        const importKey = `${sig}|${imp.exported_at || ""}`;
+        if (seenImports.has(importKey)) continue;
+        seenImports.add(importKey);
+        sets.push(imp);
+      }
+      return sets;
+    }
+
+    function analyzeMerge() {
+      const sets = mergeSets();
+      const rows = INTERVIEW_CONFIG.questions.map(q => {
+        const entries = sets
+          .map(s => ({ who: `${s.respondent.name} (${s.respondent.role_label})`, r: s.responses?.[q.id] }))
+          .filter(e => e.r && (e.r.selected_ids?.length || (e.r.note || "").trim()));
+        if (!entries.length) return { q, entries, status: "unanswered", label: "Unanswered" };
+        const picked = entries.filter(e => e.r.selected_ids?.length);
+        if (!picked.length) return { q, entries, status: "notes", label: `Notes only (${entries.length})` };
+        if (picked.length === 1) return { q, entries, status: "single", label: "Single response (1)" };
+        if (q.type === "single") {
+          const uniq = new Set(picked.map(e => e.r.selected_ids[0]));
+          return { q, entries, status: uniq.size === 1 ? "consensus" : "conflict", label: uniq.size === 1 ? `Consensus (${picked.length})` : `Conflict (${uniq.size})` };
+        }
+        const sigs = new Set(picked.map(e => [...e.r.selected_ids].sort().join("|")));
+        return { q, entries, status: sigs.size === 1 ? "consensus" : "partial", label: sigs.size === 1 ? `Consensus (${picked.length})` : `Divergent (${sigs.size} sets)` };
+      });
+      return { sets, rows };
     }
 
     function buildMergedMarkdown() {
-      const rows = analyzeMerge();
-      const out = [`# ${INTERVIEW_CONFIG.title} — Team Merge Report`, `- **Participants:** ${1 + state.imports.length}`, ""];
+      const { sets, rows } = analyzeMerge();
+      const out = [`# ${INTERVIEW_CONFIG.title} — Team Merge Report`, `- **Participants:** ${sets.length}`, ""];
       rows.forEach(({ q, entries, label }) => {
         out.push(`### ${q.id}. ${q.title} — [${label}]`);
         if (!entries.length) out.push(`- *No responses*`);
-        else entries.forEach(e => out.push(`- **${e.who}:** ${e.r.selected_labels.join(" · ")}${e.r.note ? ` — "${e.r.note}"` : ""}`));
+        else entries.forEach(e => {
+          const note = (e.r.note || "").trim();
+          const sel = e.r.selected_labels?.length ? e.r.selected_labels.join(" · ") : "*Note only*";
+          out.push(`- **${e.who}:** ${sel}${note ? ` — "${note}"` : ""}`);
+        });
         out.push("");
       });
       return out.join("\n").trim();
@@ -382,14 +421,21 @@
         $("merge-list").innerHTML = `<p class="muted">No teammate JSON files imported yet.</p>`;
         return;
       }
-      $("merge-list").innerHTML = analyzeMerge().map(({ q, entries, status, label }) => {
+      const { sets, rows } = analyzeMerge();
+      const summary = `<p class="muted"><strong>Participants:</strong> ${sets.length}</p>`;
+      const cards = rows.map(({ q, entries, status, label }) => {
         if (!entries.length) return "";
         const cls = status === "consensus" ? "badge-ok" : status === "conflict" ? "badge-crit" : status === "partial" ? "badge-warn" : "";
         return `<div class="research-box stack">
           <div class="row between"><strong>${esc(q.id)}. ${esc(q.title)}</strong><span class="badge ${cls}">${esc(label)}</span></div>
-          ${entries.map(e => `<div><strong>${esc(e.who)}:</strong> ${esc(e.r.selected_labels.join(" · "))}${e.r.note ? ` — <em>"${esc(e.r.note)}"</em>` : ""}</div>`).join("")}
+          ${entries.map(e => {
+            const note = (e.r.note || "").trim();
+            const sel = e.r.selected_labels?.length ? esc(e.r.selected_labels.join(" · ")) : "<em>Note only</em>";
+            return `<div><strong>${esc(e.who)}:</strong> ${sel}${note ? ` — <em>"${esc(note)}"</em>` : ""}</div>`;
+          }).join("")}
         </div>`;
       }).join("");
+      $("merge-list").innerHTML = summary + (cards || `<p class="muted">No answers or notes found in the imported files.</p>`);
     }
 
     function setTab(t) {

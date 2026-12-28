@@ -25,9 +25,16 @@ function isGitIgnored(file, cwd) {
   return res.status === 0;
 }
 
+function isBlockedSecretFile(file, cwd) {
+  const name = path.posix.basename("/" + String(file || "").replace(/\\/g, "/")).toLowerCase();
+  return isSecretFile(file) || (name === ".npmrc" && isGitIgnored(file, cwd));
+}
+
 function checkRead({ paths, bounded, cwd }) {
   for (const file of paths) {
-    if (isSecretFile(file)) return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment/inventory.md.`;
+    if (isBlockedSecretFile(file, cwd)) {
+      return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment/inventory.md.`;
+    }
     if (bounded) continue;
     const full = "/" + file.replace(/\\/g, "/");
     const name = path.posix.basename(full);
@@ -39,8 +46,8 @@ function checkRead({ paths, bounded, cwd }) {
   return null;
 }
 
-function checkWrite({ paths, content }) {
-  const secretFile = paths.find(isSecretFile);
+function checkWrite({ paths, content, cwd }) {
+  const secretFile = paths.find((file) => isBlockedSecretFile(file, cwd));
   if (secretFile) return `Secret guard: refusing to write '${secretFile}'. Ask the user to create it.`;
   for (const file of paths.length ? paths : [""]) {
     const label = findSecret(content, file);
