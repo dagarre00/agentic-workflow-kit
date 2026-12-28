@@ -135,6 +135,10 @@ function mergeHookArray(theirs, ours) {
         out.push(oursById.get(id));
         placed.add(id);
       }
+      if (Array.isArray(item?.hooks)) {
+        const extra = item.hooks.filter((h) => !kitHookId(h));
+        if (extra.length) out.push({ ...item, hooks: extra });
+      }
       continue;
     }
     out.push(item);

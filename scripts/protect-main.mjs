@@ -14,15 +14,6 @@ import { spawnSync } from "node:child_process";
 // Must match the job names in .github/workflows/ci-guardrails.yml. A test checks this.
 export const REQUIRED_CHECKS = ["workflow-guardrails (ubuntu-latest)", "workflow-guardrails (windows-latest)"];
 
-export const PROTECTION = {
-  required_status_checks: { strict: true, contexts: REQUIRED_CHECKS },
-  enforce_admins: true,
-  required_pull_request_reviews: { required_approving_review_count: 0 },
-  restrictions: null,
-  allow_force_pushes: false,
-  allow_deletions: false,
-};
-
 function globToRegex(pattern) {
   let out = "^";
   for (let i = 0; i < pattern.length; i++) {
@@ -59,7 +50,7 @@ function parseYamlList(lines, startIdx, keyIndent) {
     const cur = lines[i];
     if (!cur.trim() || cur.trim().startsWith("#")) continue;
     const indent = cur.search(/\S/);
-    if (indent <= keyIndent) break;
+    if (indent < keyIndent || (indent === keyIndent && !cur.trim().startsWith("-"))) break;
     const m = /^\s*-\s*(.+?)\s*$/.exec(cur.replace(/\s+#.*$/, ""));
     if (m) items.push(m[1]);
   }
@@ -73,23 +64,29 @@ export function ciCoversBranch(yaml, branch) {
   if (onIdx < 0) return false;
   const onInline = lines[onIdx].slice(lines[onIdx].indexOf(":") + 1).replace(/#.*$/, "").trim();
   if (onInline) {
-    if (onInline === "pull_request") return true;
+    if (onInline.replace(/^['"]|['"]$/g, "") === "pull_request") return true;
     if (onInline.startsWith("[") && onInline.endsWith("]")) {
       return onInline.slice(1, -1).split(",").map((s) => s.trim().replace(/^['"]|['"]$/g, "")).includes("pull_request");
     }
     return false;
   }
 
+  let childIndent = null;
   let prIdx = -1;
-  let prIndent = -1;
   for (let i = onIdx + 1; i < lines.length; i++) {
     const cur = lines[i];
     if (!cur.trim() || cur.trim().startsWith("#")) continue;
     const indent = cur.search(/\S/);
-    if (indent === 0) break;
-    if (/^\s*pull_request\s*:/.test(cur)) {
+    if (indent === 0 && !cur.trim().startsWith("-")) break;
+    childIndent ??= indent;
+    if (indent !== childIndent) continue;
+    const listMatch = /^\s*-\s*(.+?)\s*$/.exec(cur.replace(/\s+#.*$/, ""));
+    if (listMatch) {
+      if (listMatch[1].replace(/^['"]|['"]$/g, "") === "pull_request") return true;
+      continue;
+    }
+    if (/^\s*['"]?pull_request['"]?\s*:/.test(cur)) {
       prIdx = i;
-      prIndent = indent;
       break;
     }
   }
@@ -103,7 +100,7 @@ export function ciCoversBranch(yaml, branch) {
     const cur = lines[i];
     if (!cur.trim() || cur.trim().startsWith("#")) continue;
     const indent = cur.search(/\S/);
-    if (indent <= prIndent) break;
+    if (indent <= childIndent) break;
     if (/^\s*branches\s*:/.test(cur)) branches = parseYamlList(lines, i, indent);
     else if (/^\s*branches-ignore\s*:/.test(cur)) branchesIgnore = parseYamlList(lines, i, indent);
   }
@@ -123,11 +120,21 @@ function mapPrincipals(group) {
 
 /** Merges the kit's minimum branch protection with any stricter existing GitHub settings. */
 export function mergeProtection(existing) {
-  const existingContexts = [
-    ...(existing?.required_status_checks?.contexts ?? []),
-    ...(existing?.required_status_checks?.checks?.map((c) => c.context) ?? []),
-  ];
-  const contexts = [...new Set([...existingContexts, ...REQUIRED_CHECKS])];
+  const checksByContext = new Map();
+  for (const c of existing?.required_status_checks?.checks ?? []) {
+    if (!c?.context) continue;
+    checksByContext.set(c.context, {
+      context: c.context,
+      ...(typeof c.app_id === "number" && c.app_id >= 0 ? { app_id: c.app_id } : {}),
+    });
+  }
+  for (const ctx of existing?.required_status_checks?.contexts ?? []) {
+    if (ctx && !checksByContext.has(ctx)) checksByContext.set(ctx, { context: ctx });
+  }
+  for (const ctx of REQUIRED_CHECKS) {
+    if (!checksByContext.has(ctx)) checksByContext.set(ctx, { context: ctx });
+  }
+  const checks = [...checksByContext.values()];
 
   const rev = existing?.required_pull_request_reviews;
   const reviews = {
@@ -140,7 +147,7 @@ export function mergeProtection(existing) {
   };
 
   const payload = {
-    required_status_checks: { strict: true, contexts },
+    required_status_checks: { strict: true, checks },
     enforce_admins: true,
     required_pull_request_reviews: reviews,
     restrictions: existing?.restrictions ? mapPrincipals(existing.restrictions) : null,
@@ -190,7 +197,7 @@ function main() {
     );
   }
 
-  const url = `repos/${repo.full_name}/branches/${repo.default_branch}/protection`;
+  const url = `repos/${repo.full_name}/branches/${encodeURIComponent(repo.default_branch)}/protection`;
   if (!process.argv.includes("--check")) {
     const existing = getExistingProtection(url);
     api(["-X", "PUT", url, "--input", "-"], JSON.stringify(mergeProtection(existing)));

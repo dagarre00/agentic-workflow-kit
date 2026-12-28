@@ -13,7 +13,6 @@ const PS_WRITERS = new Set(["set-content", "sc", "add-content", "ac", "out-file"
 const SHELLS = new Set(["bash", "sh", "zsh", "pwsh", "powershell", "cmd"]);
 const NEW_WORKTREE = "Work on a branch: `node scripts/worktree.mjs new <type>/<slug>`.";
 
-const READER_VAL_OPTS = new Set(["-n", "--lines", "-c", "--bytes", "-totalcount", "-tail", "-head", "-readcount", "-encoding"]);
 const SEARCHER_VAL_OPTS = new Set([
   "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "--max-depth",
   "-j", "--threads", "--color", "--encoding", "--type-add", "--ignore-file", "--include", "--exclude", "--exclude-dir",
@@ -56,7 +55,7 @@ export function parse(source) {
       const next = text[i + 1];
       if (q) {
         if (c === q) { q = ""; i++; }
-        else if (c === "\\" && q === '"' && next === '"' && /^[A-Za-z]:$/.test(tok) && (!text[i + 2] || /[\s;|&()<>]/.test(text[i + 2]))) {
+        else if (c === "\\" && q === '"' && next === '"' && /(?:^|[:=])[A-Za-z]:$/.test(tok) && (!text[i + 2] || /[\s;|&()<>]/.test(text[i + 2]))) {
           tok += c; i++;
         } else if (c === "\\" && q === '"' && (next === '"' || next === "\\")) { tok += next; i += 2; }
         else { tok += c; i++; }
@@ -78,7 +77,7 @@ export function parse(source) {
     const next = text[i + 1];
     if (quote) {
       if (c === quote) quote = "";
-      else if (c === "\\" && quote === '"' && next === '"' && /^[A-Za-z]:$/.test(word) && (!text[i + 2] || /[\s;|&()<>]/.test(text[i + 2]))) {
+      else if (c === "\\" && quote === '"' && next === '"' && /(?:^|[:=])[A-Za-z]:$/.test(word) && (!text[i + 2] || /[\s;|&()<>]/.test(text[i + 2]))) {
         word += c;
       } else if (c === "\\" && quote === '"' && (next === '"' || next === "\\")) word += text[++i];
       else word += c;
@@ -241,6 +240,19 @@ const PULL_VAL_OPTS = new Set([
 ]);
 const CHECKOUT_VAL_OPTS = new Set(["-b", "-B", "-c", "-C", "--create", "--orphan", "-U", "--conflict"]);
 
+function extractBranchCreate(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") break;
+    if (["-b", "-B", "-c", "-C", "--create", "--orphan"].includes(a)) return args[i + 1] ?? null;
+    const eq = /^--(?:create|orphan)=(.+)$/.exec(a);
+    if (eq) return eq[1];
+    const sh = /^-[bBcC](.+)$/.exec(a);
+    if (sh) return sh[1];
+  }
+  return null;
+}
+
 function checkGit(words, state) {
   let dir = state.dir;
   let i = 0;
@@ -281,35 +293,36 @@ function checkGit(words, state) {
         return `Git guard: \`git ${sub} --force\` can discard unsaved work. Ask the user first.`;
       }
       const dashAt = args.indexOf("--");
-      if (dashAt >= 0) {
-        if (sub === "checkout" && args.slice(dashAt + 1).some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
+      if (sub === "checkout" && dashAt >= 0) {
+        if (args.slice(dashAt + 1).some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
           return "Git guard: `git checkout -- .` can discard unsaved work. Ask the user before discarding changes.";
         }
         return null;
       }
-      const createAt = args.findIndex((a) => ["-b", "-B", "-c", "-C", "--create", "--orphan"].includes(a));
+      const created = extractBranchCreate(args);
       const pos = getPositionals(args, CHECKOUT_VAL_OPTS, "bBcCU");
-      if (sub === "checkout" && createAt < 0) {
+      if (sub === "checkout" && !created) {
         if (pos.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
           return "Git guard: `git checkout .` can discard unsaved work. Ask the user before discarding changes.";
         }
         if (pos.length > 1 || hasFlag(args, "p", ["--patch"])) return null; // file checkout, stays on current branch
       }
       const tracks = hasFlag(args, "t", ["--track"], "bBcCU", CHECKOUT_VAL_OPTS);
+      const hasDashPrev = args.includes("-") && (dashAt < 0 || args.indexOf("-") < dashAt);
       let name;
-      if (createAt >= 0) {
-        name = args[createAt + 1];
-      } else if (args.includes("-")) {
+      if (created) {
+        name = created;
+      } else if (hasDashPrev) {
         name = git(["rev-parse", "--abbrev-ref", "@{-1}"], dir);
       } else {
         const target = pos[0];
         name = tracks && target?.includes("/") ? target.split("/").slice(1).join("/") : target;
       }
       const isBranch =
-        createAt >= 0 ||
+        Boolean(created) ||
         sub === "switch" ||
         tracks ||
-        args.includes("-") ||
+        hasDashPrev ||
         protectedSet.has(name) ||
         (name && git(["show-ref", "--verify", `refs/heads/${name}`], dir) !== null);
       if (isBranch && name) state.branches.set(dir, name);
@@ -422,7 +435,7 @@ function checkGh(args) {
       if (a === "-X" || a === "--method") method = (args[++i] ?? "").toUpperCase();
       else if (a.startsWith("--method=")) method = a.slice("--method=".length).toUpperCase();
       else if (a.startsWith("-X") && a.length > 2) method = a.slice(2).toUpperCase();
-      else if (["-f", "-F", "--field", "--raw-field", "--input"].includes(a) || /^--(?:field|raw-field|input)=/.test(a)) hasBody = true;
+      else if (/^-[fF]/.test(a) || /^--(?:field|raw-field|input)(?:=|$)/.test(a)) hasBody = true;
     }
     const effective = method || (hasBody ? "POST" : "GET");
     const mergesRest = args.some((a) => /\/pulls\/\d+\/merge\b/.test(a)) && effective !== "GET" && effective !== "HEAD";
@@ -451,6 +464,7 @@ function skipWrapperArgs(args, valOpts, skipExtraPositionals = 0) {
       break;
     }
   }
+  if (skippedPos < skipExtraPositionals) i += skipExtraPositionals - skippedPos;
   return args.slice(i);
 }
 
@@ -483,7 +497,21 @@ function psWriterPath(args) {
     const inline = /^-(?:path|literalpath|filepath)[:=](.+)$/i.exec(a);
     if (inline) return inline[1];
   }
-  return getPositionals(args, new Set(["-value", "-encoding", "-width"]))[0] ?? "";
+  return getPositionals(args, new Set(["-value", "-encoding", "-width", "-inputobject", "-variable", "-delimiter", "-stream"]))[0] ?? "";
+}
+
+function psSelectStringFiles(args) {
+  const files = [];
+  let hasPatternFlag = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (/^-(?:path|literalpath)$/i.test(a)) { if (args[i + 1]) files.push(args[++i]); }
+    else if (/^-(?:path|literalpath)[:=](.+)$/i.test(a)) { files.push(a.replace(/^-(?:path|literalpath)[:=]/i, "")); }
+    else if (/^-pattern(?:[:=]|$)/i.test(a)) { hasPatternFlag = true; }
+  }
+  if (files.length) return files;
+  const pos = getPositionals(args, new Set(["-pattern", "-encoding", "-context", "-culture", "-exclude", "-include"]));
+  return hasPatternFlag ? pos : pos.slice(1);
 }
 
 function checkEntry({ words, redirects }, state) {
@@ -556,7 +584,10 @@ function checkEntry({ words, redirects }, state) {
 
   let files = [];
   if (FILE_READERS.has(program)) {
-    files = getPositionals(args, READER_VAL_OPTS, "nc");
+    const inlinePaths = args.map((a) => /^-(?:literal)?path[:=](.+)$/i.exec(a)?.[1]).filter(Boolean);
+    files = [...inlinePaths, ...getPositionals(args)];
+  } else if (program === "select-string") {
+    files = psSelectStringFiles(args);
   } else if (SEARCHERS.has(program)) {
     const hasExpr = hasFlag(args, "e", ["--regexp"], "gtTABCmjef", SEARCHER_VAL_OPTS) || hasFlag(args, "f", ["--file"], "gtTABCmjef", SEARCHER_VAL_OPTS);
     const pos = getPositionals(args, SEARCHER_VAL_OPTS, "gtTABCmjef");

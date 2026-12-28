@@ -94,9 +94,11 @@ function filesEqual(a, b, size) {
   const chunk = 64 * 1024;
   const bufA = Buffer.allocUnsafe(chunk);
   const bufB = Buffer.allocUnsafe(chunk);
-  const fdA = fs.openSync(a, "r");
-  const fdB = fs.openSync(b, "r");
+  let fdA = null;
+  let fdB = null;
   try {
+    fdA = fs.openSync(a, "r");
+    fdB = fs.openSync(b, "r");
     let pos = 0;
     while (pos < size) {
       const nA = fs.readSync(fdA, bufA, 0, chunk, pos);
@@ -107,8 +109,8 @@ function filesEqual(a, b, size) {
     }
     return true;
   } finally {
-    fs.closeSync(fdA);
-    fs.closeSync(fdB);
+    if (fdA !== null) fs.closeSync(fdA);
+    if (fdB !== null) fs.closeSync(fdB);
   }
 }
 

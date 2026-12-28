@@ -89,26 +89,32 @@ describe("agent guard", () => {
     'bash -c "git push origin main"', "if true; then git push origin main; fi", "C:\\Git\\git.exe push origin main",
     'echo "foo\\\\" && git push origin main', "echo `git push origin main`",
     "node scripts/run-quiet.mjs x -- cat .env", "node scripts/run-quiet.mjs x -- gh pr merge 4", "./scripts/run-quiet.sh x -- cat .env",
-    "timeout 60 cat .env", "timeout -s TERM 60 git push origin main", "xargs -n 1 cat .env", "env -u FOO git push origin main",
+    "timeout 60 cat .env", "timeout -s TERM 60 git push origin main", "timeout -- 60 git push origin main", "xargs -n 1 cat .env", "env -u FOO git push origin main",
     "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x", "git --config-env=core.hooksPath=X commit -m x", `git -C${onMain} commit -m x`,
-    "git checkout main && git commit -m x", "git checkout -t origin/main && git commit -m x", "git commit --no-verify -m x", "git commit -nm x", "git commit -anm x", "git commit -u -n -m x",
+    "git checkout main && git commit -m x", "git checkout -t origin/main && git commit -m x",
+    "git switch -- main && git commit -m x", "git switch --create=main && git commit -m x", "git checkout -bmain && git commit -m x",
+    "git commit --no-verify -m x", "git commit -nm x", "git commit -anm x", "git commit -u -n -m x",
     "git reset --hard HEAD~1", "git clean -fdx", "git checkout -- .", "git restore .", "git stash drop", "git stash clear", "git checkout -f main", "git switch --discard-changes feat/x",
     "gh pr merge 4", "gh -R o/r pr merge 4 --squash", "gh pr -R o/r merge 4 --squash", "gh api -X PUT repos/o/r/pulls/4/merge",
-    "gh api --method=PUT repos/o/r/pulls/4/merge", "gh api repos/o/r/pulls/4/merge -f merge_method=squash",
+    "gh api --method=PUT repos/o/r/pulls/4/merge", "gh api repos/o/r/pulls/4/merge -f merge_method=squash", "gh api repos/o/r/pulls/4/merge -fmerge_method=squash",
     "ALLOW_AGENT_MERGE=1 gh pr merge 4",
     "git branch -D old", "git branch --delete --force old", "git worktree remove --force x",
     "rm -rf ./.git", "Remove-Item -Recurse .git", 'rmdir /s /q "D:\\"', "del /s /q D:\\*", 'Remove-Item -Recurse -Force "C:\\"',
+    'Remove-Item -Path="C:\\" -Recurse', 'Remove-Item -LiteralPath:"C:\\" -Recurse',
     "Remove-Item -Recurse -Force $env:USERPROFILE", "rm -rf ~/*", "rm -rf ${HOME}", "rm -rf ${HOME}/*", "del /s /q %USERPROFILE%\\*",
-    "cat ./.env", 'cat ".env.local"', "cat prod.env", "cat .envrc", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_ed25519",
+    "cat ./.env", "cat -n .env", "cat -En .env", "bat -n .env", "less -n .env", "more -c .env", "Get-Content -Path:.env",
+    'cat ".env.local"', "cat prod.env", "cat .envrc", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_ed25519",
     "cat cert.p12", "cat cert.pfx", "cat store.jks", "cat credentials.json", "cat ~/.npmrc",
     "cat server.key", "cat private.pem", "Get-Content .\\.env", "git add config/.env", "cat > .env <<'E'\nA=1\nE",
-    "cp .env /tmp/leak", "cp other.txt .env", "rg -e foo .env",
+    "cp .env /tmp/leak", "cp other.txt .env", "rg -e foo .env", "Select-String -Path .env -Pattern foo", "Select-String -LiteralPath:.env -Pattern foo",
     "echo A=1 >> .env", "printf 'A=1\\n' > .env", "echo A=1 | tee .env", "Set-Content .env A=1", "Out-File -FilePath .env",
+    'Out-File -InputObject "A=1" .env', "Tee-Object -Variable x .env",
     "sed -n '1p' .env", "awk '{print}' .env", "source .env", ". .env",
     `echo ${TOKEN}`, `echo ${DB_URI}`, `echo ${WHSEC}`, `echo ${NPM_TOK}`, `echo ${HF_TOK}`,
     `echo ${GL_TOK}`, `echo ${OR_TOK}`, `echo ${SB_PAT}`, `echo ${SB_SEC}`, `echo ${GROQ_TOK}`, `echo ${XAI_TOK}`,
     `echo ${GOOG_OAUTH}`, `echo ${GOOG_CS}`, `echo ${SG_TOK}`, `echo ${TG_TOK}`, `echo ${SLACK_APP}`, `echo ${SLACK_HOOK}`,
     `echo ${DISCORD_HOOK}`, `echo ${AZURE_KEY}`, `echo ${AWS_SEC}`, `echo ${JWT_TOK}`, `echo '${GENERIC_KEY}'`, `echo '${NPM_AUTH}'`,
+    `echo 'client${"Secret"}: "AbCdEfGh+IjKlMnOpQr=="'`, `echo 'api_${"key"}: "0123456789abcdef0123456789abcdef"'`,
     `echo "post${"gres"}://adm${"in"}:$uperSecret99@db.example.com:5432/app"`,
   ];
   const ALLOWED_ON_BRANCH = [
@@ -124,6 +130,9 @@ describe("agent guard", () => {
     "echo 'postgres://admin:%DB_PASS%@db.example.com:5432/app'",
     "echo task-1234567890abcdef1234567890", "echo disk-1234567890abcdef1234567890", "echo mask-1234567890abcdef1234567890",
     "echo 'API_KEY=\"YOUR_API_KEY_HERE\"'", "echo 'const api_key = default_config_value'", "echo '_authToken=${NPM_TOKEN}'",
+    "echo 'private_key: \"/etc/ssl/server.pem\"'", "echo 'privateKey: \"./certs/jwt-key.pem\"'",
+    "echo 'signing_secret: \"keys/webhook/v1.pem\"'", "echo 'api_key: \"process.env.API_KEY\"'",
+    "echo 'apiKey: \"AuthorizationHeader\"'", "echo 'clientSecret: \"OAuthClientSecret\"'",
     "cat > notes.md <<'E'\ngit push origin main\nE", "rg '\\.env' src", "rg -g '!*.pem'", "rg foo -g '!*.pem'",
     "sed 's/\\.env/x/' README.md", "awk '/\\.env/' README.md",
     "cat .env.example", "cat example.env", "cat src/config.env.ts", "cat certs/public-ca.pem", "cat ~/.ssh/id_rsa.pub",
@@ -153,6 +162,15 @@ describe("agent guard", () => {
       for (const c of ALLOWED_ON_MAIN) assert.equal(ask(h.shell(c, onMain)), h.ok, c);
     });
   }
+
+  test("findSecret stays linear-time on long minified dot-chained lines (no ReDoS)", async () => {
+    const { findSecret } = await import("../hooks/lib/secrets.mjs");
+    const minified = "a.b.".repeat(50000);
+    const t0 = performance.now();
+    assert.equal(findSecret(minified), null);
+    assert.equal(findSecret(`${minified} http://example.com`), null);
+    assert.ok(performance.now() - t0 < 1000, "findSecret must not backtrack quadratically");
+  });
 
   test("git checkout - returning to main blocks follow-up commit", () => {
     const dir = repo("main");
@@ -244,12 +262,14 @@ describe("agent guard", () => {
     assert.equal(other("apply_patch", { command: "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch" }), "deny");
     assert.equal(other("apply_patch", { command: `*** Begin Patch\n*** Update File: a.js\n-${TOKEN}\n+x\n*** End Patch` }), "none", "removing a secret");
 
-    // Tracked .npmrc without secrets is readable; gitignored .npmrc is blocked.
+    // Tracked .npmrc without secrets is readable/writable; gitignored .npmrc is blocked for both Read and Write.
     const npmRepo = repo("feat/npmrc");
     write(npmRepo, ".npmrc", "shamefully-hoist=true\n");
     assert.equal(ask({ tool_name: "Read", tool_input: { file_path: path.join(npmRepo, ".npmrc") }, cwd: npmRepo }), "none");
+    assert.equal(ask({ tool_name: "Write", tool_input: { file_path: path.join(npmRepo, ".npmrc"), content: "shamefully-hoist=true\n" }, cwd: npmRepo }), "none");
     write(npmRepo, ".gitignore", ".npmrc\n");
     assert.equal(ask({ tool_name: "Read", tool_input: { file_path: path.join(npmRepo, ".npmrc") }, cwd: npmRepo }), "deny");
+    assert.equal(ask({ tool_name: "Write", tool_input: { file_path: path.join(npmRepo, ".npmrc"), content: "shamefully-hoist=true\n" }, cwd: npmRepo }), "deny");
 
     const claudeSettings = JSON.parse(fs.readFileSync(path.join(kit, ".claude/settings.json"), "utf8"));
     assert.ok(!claudeSettings.permissions.deny.includes("Read(./.env.*)"), "must not block .env.example");
@@ -425,6 +445,7 @@ else if (args[1] === "repos/{owner}/{repo}") {
   if (e.FAIL_API) { console.error("HTTP 403"); process.exit(1); }
   console.log(JSON.stringify({ full_name: "o/r", default_branch: e.DEFAULT_BRANCH || "main" }));
 } else if (args.includes("PUT")) {
+  if (e.URL_OUT) fs.writeFileSync(e.URL_OUT, args.find((a) => a.startsWith("repos/")) || "");
   fs.writeFileSync(e.SENT, fs.readFileSync(0));
 } else {
   const hasSent = e.SENT && fs.existsSync(e.SENT);
@@ -469,13 +490,18 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     const p = project();
     assert.notEqual(branch(p, "feat/login"), branch(p, "fix/login"));
   });
-  test("removes a merged branch, allows build/identical ignored files, and leaves the main folder's branch alone", () => {
+  test("removes a merged branch, allows build/identical ignored files (including >1MB), and leaves the main folder's branch alone", () => {
     const p = project();
+    const bigBuf = Buffer.alloc(1200 * 1024, 0x41);
     write(p.dir, "data/shared.sqlite", "same-bytes");
+    fs.mkdirSync(path.join(p.dir, "data"), { recursive: true });
+    fs.writeFileSync(path.join(p.dir, "data/large-same.bin"), bigBuf);
     const folder = branch(p, "feat/a");
     write(folder, "out/bundle.js", "build output");
     write(folder, ".tmp/logs/run.log", "ephemeral log");
     write(folder, "data/shared.sqlite", "same-bytes");
+    fs.mkdirSync(path.join(folder, "data"), { recursive: true });
+    fs.writeFileSync(path.join(folder, "data/large-same.bin"), bigBuf);
     git(p.dir, "checkout", "-qb", "my-work");
     const res = wt(p.dir, ["cleanup", "feat/a"], MERGED);
     assert.equal(res.status, 0, res.stderr);
@@ -484,8 +510,13 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     assert.equal(git(p.origin, "branch", "--list", "feat/a"), "");
     assert.equal(git(p.dir, "branch", "--show-current"), "my-work");
   });
-  test("stops and lists unsaved files, ignored local data/configs/secrets and extra commits", () => {
+  test("stops and lists unsaved files, ignored local data/configs/secrets, >1MB modified files, and extra commits", () => {
     const p = project();
+    const bigA = Buffer.alloc(1200 * 1024, 0x41);
+    const bigB = Buffer.alloc(1200 * 1024, 0x41);
+    bigB[bigB.length - 1] = 0x42;
+    fs.mkdirSync(path.join(p.dir, "data"), { recursive: true });
+    fs.writeFileSync(path.join(p.dir, "data/large-diff.bin"), bigA);
     const folder = branch(p, "feat/b");
     write(folder, "extra.txt", "x");
     git(folder, "add", ".");
@@ -499,12 +530,13 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     write(folder, "data/customer-notes.txt", "customer notes");
     write(folder, ".claude/settings.local.json", '{"local":true}');
     write(folder, "CLAUDE.local.md", "local notes");
+    fs.writeFileSync(path.join(folder, "data/large-diff.bin"), bigB);
     const res = wt(p.dir, ["cleanup", "feat/b"], MERGED);
     assert.equal(res.status, 1);
     for (const lost of [
       /STOPPED: nothing was deleted/, /notes\/draft\.md/, /!! \.env/, /!! dev\.key/, /!! data\/DEV\.KEY/,
       /!! \.env\.local\/secret\.txt/, /!! data\/dev\.sqlite/, /!! data\/customer-notes\.txt/,
-      /!! \.claude\/settings\.local\.json/, /!! CLAUDE\.local\.md/, /late fix/,
+      /!! \.claude\/settings\.local\.json/, /!! CLAUDE\.local\.md/, /!! data\/large-diff\.bin/, /late fix/,
     ]) {
       assert.match(res.stderr, lost);
     }
@@ -572,7 +604,7 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
 });
 
 describe("GitHub protection", () => {
-  test("requires the checks that CI really creates", async () => {
+  test("requires the checks that CI really creates and parses YAML triggers accurately", async () => {
     const { REQUIRED_CHECKS, ciCoversBranch } = await import("../../scripts/protect-main.mjs");
     const ci = fs.readFileSync(path.join(kit, ".github/workflows/ci-guardrails.yml"), "utf8");
     const [, name] = /^    name: (.+)$/m.exec(ci);
@@ -582,24 +614,44 @@ describe("GitHub protection", () => {
     assert.equal(ciCoversBranch(ci, "develop"), true);
     assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches: [main, master]\n", "develop"), false);
     assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches:\n      - develop\n", "develop"), true);
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches:\n    - develop\n", "develop"), true, "0-indent YAML sequence");
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches-ignore:\n    - develop\n", "develop"), false, "0-indent branches-ignore must reject");
     assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches-ignore: [develop]\n", "develop"), false);
+    assert.equal(ciCoversBranch("on:\n  - push\n  - pull_request\n", "develop"), true);
+    assert.equal(ciCoversBranch('on: "pull_request"\n', "develop"), true);
+    assert.equal(ciCoversBranch("on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        description: x\n", "main"), false, "nested input must not match on.pull_request");
   });
-  test("sends real JSON types, merges stricter existing settings, and stops if CI skips default branch", { skip: isWin && "needs a stand-in for gh" }, () => {
-    const live = { required_pull_request_reviews: {}, enforce_admins: { enabled: true }, required_status_checks: { contexts: ["workflow-guardrails (ubuntu-latest)", "workflow-guardrails (windows-latest)"] } };
+  test("sends real JSON types, merges stricter settings with app_id and principals, URL-encodes branch, and stops if CI skips default branch", { skip: isWin && "needs a stand-in for gh" }, () => {
+    const live = { required_pull_request_reviews: {}, enforce_admins: { enabled: true }, required_status_checks: { checks: [{ context: "workflow-guardrails (ubuntu-latest)", app_id: 15368 }, { context: "workflow-guardrails (windows-latest)", app_id: 15368 }] } };
     const sent1 = path.join(temp, "sent-1.json");
-    const res1 = node("scripts/protect-main.mjs", [], kit, { env: { ...fakeGh(), SENT: sent1, EXISTING: "404", LIVE: JSON.stringify(live) } });
+    const urlOut = path.join(temp, "url-1.txt");
+    const res1 = node("scripts/protect-main.mjs", [], kit, { env: { ...fakeGh(), DEFAULT_BRANCH: "release/main", SENT: sent1, URL_OUT: urlOut, EXISTING: "404", LIVE: JSON.stringify(live) } });
     assert.equal(res1.status, 0, res1.stderr);
+    assert.equal(fs.readFileSync(urlOut, "utf8"), "repos/o/r/branches/release%2Fmain/protection");
     const body1 = JSON.parse(fs.readFileSync(sent1, "utf8"));
     assert.equal(body1.enforce_admins, true);
     assert.equal(body1.restrictions, null);
-    assert.ok(Array.isArray(body1.required_status_checks.contexts));
+    assert.ok(Array.isArray(body1.required_status_checks.checks));
+    assert.equal(body1.required_status_checks.contexts, undefined);
 
-    // Preserves stricter existing branch protection settings when merging.
+    // Preserves stricter existing branch protection settings including app_id pinning and principals.
     const sent2 = path.join(temp, "sent-2.json");
     const stricter = {
-      required_status_checks: { strict: false, contexts: ["lint"] },
+      required_status_checks: {
+        strict: false,
+        checks: [
+          { context: "lint", app_id: 15368 },
+          { context: "workflow-guardrails (ubuntu-latest)", app_id: 15368 },
+        ],
+      },
       enforce_admins: { enabled: false },
-      required_pull_request_reviews: { required_approving_review_count: 2, dismiss_stale_reviews: true, require_code_owner_reviews: true },
+      required_pull_request_reviews: {
+        required_approving_review_count: 2,
+        dismiss_stale_reviews: true,
+        require_code_owner_reviews: true,
+        dismissal_restrictions: { users: [{ login: "alice" }], teams: [{ slug: "core" }], apps: [{ slug: "ci-bot" }] },
+      },
+      restrictions: { users: [{ login: "bob" }], teams: [], apps: [] },
       required_linear_history: { enabled: true },
       required_conversation_resolution: { enabled: true },
     };
@@ -609,10 +661,15 @@ describe("GitHub protection", () => {
     assert.equal(body2.required_pull_request_reviews.required_approving_review_count, 2);
     assert.equal(body2.required_pull_request_reviews.dismiss_stale_reviews, true);
     assert.equal(body2.required_pull_request_reviews.require_code_owner_reviews, true);
+    assert.deepEqual(body2.required_pull_request_reviews.dismissal_restrictions, { users: ["alice"], teams: ["core"], apps: ["ci-bot"] });
+    assert.deepEqual(body2.restrictions, { users: ["bob"], teams: [], apps: [] });
     assert.equal(body2.required_linear_history, true);
     assert.equal(body2.required_conversation_resolution, true);
-    assert.ok(body2.required_status_checks.contexts.includes("lint"));
-    assert.ok(body2.required_status_checks.contexts.includes("workflow-guardrails (ubuntu-latest)"));
+    assert.deepEqual(body2.required_status_checks.checks, [
+      { context: "lint", app_id: 15368 },
+      { context: "workflow-guardrails (ubuntu-latest)", app_id: 15368 },
+      { context: "workflow-guardrails (windows-latest)" },
+    ]);
 
     // Fails when readback is incomplete.
     const sent3 = path.join(temp, "sent-3.json");
@@ -680,7 +737,13 @@ describe("installer", () => {
       hooks: {
         PreToolUse: [
           { matcher: "Bash", hooks: [{ type: "command", command: "echo user-hook" }] },
-          { matcher: "Bash|Read|Write|Edit", hooks: [{ type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.agents/hooks/pre_tool_use.mjs"', timeout: 10 }] },
+          {
+            matcher: "Bash|Read|Write|Edit",
+            hooks: [
+              { type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.agents/hooks/pre_tool_use.mjs"', timeout: 10 },
+              { type: "command", command: "echo shared-matcher-hook" },
+            ],
+          },
         ],
       },
     }, null, 2));
@@ -699,11 +762,13 @@ describe("installer", () => {
     assert.equal(read("scripts/run-quiet.sh"), fs.readFileSync(path.join(kit, "scripts/run-quiet.sh"), "utf8"));
     assert.equal(read("scripts/harvest-debt.mjs"), "// my customized harvester\n");
     assert.match(res.stdout, /Left alone[\s\S]*scripts\/harvest-debt\.mjs/);
-    // Claude settings: kit hook replaced in place (no duplicate), user hook preserved, retired Read(./.env.*) removed.
+    // Claude settings: kit hook replaced in place (no duplicate), both user hooks (separate & shared matcher) preserved, retired Read(./.env.*) removed.
     const claude = JSON.parse(read(".claude/settings.json"));
-    assert.equal(claude.hooks.PreToolUse.length, 2);
-    assert.equal(claude.hooks.PreToolUse[0].hooks[0].command, "echo user-hook");
-    assert.match(claude.hooks.PreToolUse[1].matcher, /NotebookEdit/);
+    const preCmds = claude.hooks.PreToolUse.flatMap((g) => g.hooks.map((h) => h.command));
+    assert.equal(preCmds.filter((c) => c.includes("pre_tool_use.mjs")).length, 1);
+    assert.ok(preCmds.includes("echo user-hook"));
+    assert.ok(preCmds.includes("echo shared-matcher-hook"));
+    assert.match(claude.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes("pre_tool_use.mjs"))).matcher, /NotebookEdit/);
     assert.ok(!claude.permissions.deny.includes("Read(./.env.*)"));
     assert.ok(claude.permissions.deny.includes("Read(./my-secret)"));
     // Antigravity hooks: workflow-guard-and-rtk migrated to workflow-guard with active tool names, custom hook kept.

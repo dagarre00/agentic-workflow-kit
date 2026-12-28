@@ -40,11 +40,13 @@ const INVENTORY_PATTERNS = [
   [/(?:api[_-]?key|secret|token|password|private[_-]?key)\s*[:=]\s*['"]?[A-Za-z0-9/+_=-]{16,}/i, "secret value"],
 ];
 
-const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]*:\/\/([^\s:/@?#<>"'{}]*):([^\s@/?#<>"'{}]+)@([^\s/?#@<>"'{}]+)/gi;
+const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/([^\s:/@?#<>"'{}]*):([^\s@/?#<>"'{}]+)@([^\s/?#@<>"'{}]+)/gi;
 const GENERIC_ASSIGN_RE =
   /\b(?:[A-Za-z0-9_]*[_-])?(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?secret|webhook[_-]?secret|apiKey|secretKey|accessToken|authToken|clientSecret|privateKey)\b\s*[:=]\s*(?:(['"])([A-Za-z0-9/+_.=-]{16,})\1|([A-Za-z0-9/+_=-]{20,}))(?![A-Za-z0-9/+_=-])/gi;
 const PLACEHOLDER_RE =
   /(?:your[_-]|replace[_-]?me|change[_-]?me|placeholder|example|sample|redacted|dummy|fake|mock|insert[_-]|enter[_-])|^(?:your|my|replace|change|test[_-]|xxx+|000+|111+|aaa+)/i;
+const PATH_OR_REF_RE =
+  /^(?:\.\.?\/|\/|~\/)|^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$|\.(?:pem|key|crt|cer|pub|p12|pfx|jks|json|ya?ml|toml|ini|env|txt|conf|cfg|js|ts|py|sh)$/i;
 
 function isLocalHost(hostPort) {
   const end = hostPort.indexOf("]");
@@ -70,6 +72,7 @@ function isVarRef(user, pass) {
 }
 
 function hasSecretConnectionString(line) {
+  if (!line.includes("://")) return false;
   CONN_STRING_RE.lastIndex = 0;
   for (const [, user, pass, hostPort] of line.matchAll(CONN_STRING_RE)) {
     if (!isLocalHost(hostPort) && !isVarRef(user, pass)) return true;
@@ -81,10 +84,10 @@ function hasGenericSecret(line) {
   GENERIC_ASSIGN_RE.lastIndex = 0;
   for (const [, quote, qVal, uVal] of line.matchAll(GENERIC_ASSIGN_RE)) {
     const val = qVal || uVal;
-    if (PLACEHOLDER_RE.test(val) || new Set(val).size < 6) continue;
+    if (PLACEHOLDER_RE.test(val) || PATH_OR_REF_RE.test(val) || new Set(val).size < 6) continue;
     const hasAlphaNum = /[A-Za-z]/.test(val) && /\d/.test(val);
     const hasMixedCase = /[a-z]/.test(val) && /[A-Z]/.test(val);
-    if (quote ? hasAlphaNum || hasMixedCase || /[+/=]/.test(val) || /^[a-f0-9]{24,}$/i.test(val) : hasAlphaNum) {
+    if (quote ? hasAlphaNum || /^[a-f0-9]{24,}$/i.test(val) || (hasMixedCase && /[+/=]/.test(val)) : hasAlphaNum) {
       return true;
     }
   }
