@@ -7,7 +7,7 @@
 | Resource | When to Load | Why |
 | :--- | :--- | :--- |
 | `wiki/index.md` | Looking for project background | 1-line catalog of every compiled wiki page |
-| `wiki/todo.md` | Starting / finishing any task | Active backlog, branch mapping, blockers |
+| `wiki/todo.md` | Picking up or updating tracked work | Active backlog, branch mapping, blockers |
 | `wiki/personas/` & `wiki/user-stories/` | Scoping features or UI reviews | Target users & acceptance criteria |
 | `wiki/functional-requirements.md` | Planning or verifying behavior | Numbered `FR-NNN` behavior contracts |
 | `wiki/non-functional-requirements.md` | Before coding or PR review | Security, auth, SLO, a11y non-negotiables |
