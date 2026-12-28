@@ -9,6 +9,7 @@ It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex*
 - **A guard against accidents.** It stops agents from committing or pushing to `main`, merging pull requests, or writing secrets into files.
 - **A secret check** on every commit and in CI.
 - **One folder per task**, with a cleanup that stops if anything would be lost.
+- **A shared todo list** in `docs/wiki/todo.md`. Taking an item claims it on GitHub, so two people's agents can't take the same one.
 - **Offline HTML pages** for interviews and design choices, which you can send to anyone.
 - **Project docs** in `docs/wiki/`: personas, user stories, requirements, decisions and architecture. Drop a source in `docs/raw/` and ask the agent to ingest it. A checker finds broken links, missing pages and sources nobody has ingested yet.
 

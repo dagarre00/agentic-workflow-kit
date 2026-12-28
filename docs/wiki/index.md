@@ -21,5 +21,6 @@ sources: []
 - [decisions/_template.md](./decisions/_template.md): past decisions. Check here before proposing a technical change. Copy it to `ADR-NNNN-<slug>.md` for each decision.
 
 ## Operations
+- [todo.md](./todo.md): planned work. Open it to add, take or finish a todo.
 - [testing-strategy.md](./testing-strategy.md): commands for tests, lint and type checks.
 - [deployment/inventory.md](./deployment/inventory.md): services, secret **names only**, deploy and rollback steps.

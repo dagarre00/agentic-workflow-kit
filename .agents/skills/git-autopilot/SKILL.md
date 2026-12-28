@@ -19,10 +19,11 @@ If a layer blocks you, don't look for another way to run the same thing. Tell th
 
 ## 1. Start
 `<type>` is feat, fix, refactor, docs, chore, test or ci. Always start from the latest `main`, not from another branch.
+- **A todo:** `node scripts/worktree.mjs take <id>`, then work in the folder it prints. Add `--here` to use the current folder instead. See "Todos" below.
 - **One branch at a time:** `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`
 - **Parallel branches:** `node scripts/worktree.mjs new <type>/<slug>`, then work in the folder it prints.
 
-Track tasks in GitHub Issues, and link the issue in the pull request. Aim for under 400 changed lines per pull request.
+Aim for under 400 changed lines per pull request.
 
 ## 2. Commit
 - Use `<type>(<scope>): <imperative summary>`, for example `fix(auth): reject expired tokens`.
@@ -32,7 +33,7 @@ Track tasks in GitHub Issues, and link the issue in the pull request. Aim for un
 ## 3. Push
 ```bash
 node scripts/worktree.mjs sync   # rebases onto the latest main
-git push -u origin HEAD          # after a rebase of a pushed branch: git push --force-with-lease
+git push -u origin HEAD          # after rebasing a pushed branch or a todo: git push -u --force-with-lease origin HEAD
 ```
 
 ## 4. Review
@@ -48,6 +49,14 @@ If the branch is checked out in the main folder, switch that folder to `main` fi
 node scripts/worktree.mjs cleanup <type>/<slug>
 ```
 If it stops, it lists files or commits that exist nowhere else. Show the user that list and ask. Use `--force-abandon` only after they agree to lose it.
+
+## Todos
+Planned work is in `docs/wiki/todo.md`. An item's ID is its branch name, such as `feat/export-invoices`.
+- **Add:** put `` - [ ] `<type>/<short-name>`: <what, and a link to its story> `` under Next or Later, on a branch with a pull request. Nobody can take it until that is merged. For a new feature, offer to write its user story in the same pull request.
+- **See what is free:** `node scripts/worktree.mjs todo`
+- **Take:** `take` creates the branch on GitHub, which accepts only the first one. If it says `TAKEN`, don't start the work under another name. Tell the user.
+- **Finish:** delete the item in the pull request that completes it.
+- **Give it back:** `node scripts/worktree.mjs cleanup <id> --force-abandon`, after the user agrees. If work was already pushed, the branch stays, and so does the claim, until a person deletes the branch on GitHub.
 
 ## Turning on branch protection
 Someone with admin rights runs `node scripts/protect-main.mjs`. Use `--check` to see the current state.

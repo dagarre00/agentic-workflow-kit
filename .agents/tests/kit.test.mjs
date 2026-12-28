@@ -597,6 +597,100 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
   });
 });
 
+describe("todo", () => {
+  const LIST = "# Todo\n```markdown\n- [ ] `feat/example`: not real\n```\n- [ ] `feat/pdf`: Export PDF\n- [ ] `fix/login`: Fix login\n- [x] `feat/done`: Done\n";
+  /** One origin and several clones, as on different people's computers. */
+  function team(size) {
+    const seed = repo();
+    write(seed, "docs/wiki/todo.md", LIST);
+    git(seed, "add", ".");
+    git(seed, "commit", "-qm", "todo");
+    const origin = `${seed}.git`;
+    git(temp, "clone", "-q", "--bare", seed, origin);
+    const clones = Array.from({ length: size }, (_, i) => {
+      git(temp, "clone", "-q", origin, `${seed}-pc${i}`);
+      fs.mkdirSync(path.join(`${seed}-pc${i}`, ".agents/skills"), { recursive: true });
+      return `${seed}-pc${i}`;
+    });
+    return { origin, clones };
+  }
+  const wt = (dir, ...args) => node("scripts/worktree.mjs", args, dir);
+  const takeAsync = (dir, id) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(kit, "scripts/worktree.mjs"), "take", id], { cwd: dir, env: ENV, windowsHide: true });
+    let err = "";
+    child.stderr.on("data", (d) => (err += d));
+    child.on("close", (status) => resolve({ dir, status, err }));
+  });
+
+  test("when several computers take the same todo at once, exactly one gets it", async () => {
+    const { origin, clones } = team(4);
+    const results = await Promise.all(clones.map((dir) => takeAsync(dir, "feat/pdf")));
+    const won = results.filter((r) => r.status === 0);
+    assert.equal(won.length, 1, JSON.stringify(results));
+    for (const r of results.filter((x) => x !== won[0])) {
+      assert.match(r.err, /TAKEN: 'feat\/pdf' \(test, /);
+      assert.equal(git(r.dir, "branch", "--list", "feat/pdf"), "", "a refused claim leaves nothing behind");
+    }
+    const folder = path.join(won[0].dir, ".worktrees/feat-pdf");
+    assert.equal(git(folder, "rev-parse", "HEAD"), git(origin, "rev-parse", "feat/pdf"));
+    const listed = wt(clones[0], "todo").stdout;
+    assert.match(listed, /\[taken: test, .*\] feat\/pdf/);
+    assert.match(listed, /\[free\] fix\/login/);
+    assert.ok(!/feat\/(example|done)/.test(listed));
+  });
+
+  test("a branch that already exists on origin counts as taken, even with no commits of its own", () => {
+    const { origin, clones: [dir] } = team(1);
+    git(origin, "branch", "feat/pdf", "main");
+    assert.match(wt(dir, "take", "feat/pdf").stderr, /TAKEN/);
+  });
+
+  test("refuses finished or unknown todos, a dirty folder with --here, and an unreachable origin, without claiming", () => {
+    const { origin, clones: [a, b] } = team(2);
+    assert.match(wt(a, "take", "feat/done").stderr, /isn't in docs\/wiki\/todo\.md/);
+    // b still has the old list on disk after a removes the item on origin.
+    write(a, "docs/wiki/todo.md", "# Todo\n- [ ] `fix/login`: Fix login\n");
+    git(a, "commit", "-qam", "finish pdf");
+    git(a, "push", "-q", "origin", "main");
+    assert.match(wt(b, "take", "feat/pdf").stderr, /isn't in/);
+    write(b, "README.md", "changed\n");
+    assert.match(wt(b, "take", "fix/login", "--here").stderr, /uncommitted changes/);
+    git(b, "remote", "set-url", "origin", path.join(temp, "gone.git"));
+    assert.match(wt(b, "take", "fix/login").stderr, /couldn't reach origin/);
+    assert.equal(git(origin, "branch", "--list", "f*"), "");
+  });
+
+  test("--here works in the current folder, and rebasing keeps the claim", () => {
+    const { clones: [a, b] } = team(2);
+    assert.equal(wt(a, "take", "fix/login", "--here").status, 0);
+    assert.equal(git(a, "branch", "--show-current"), "fix/login");
+    write(b, "other.txt", "x\n");
+    git(b, "add", "other.txt");
+    git(b, "commit", "-qm", "other");
+    git(b, "push", "-q", "origin", "HEAD:main");
+    assert.equal(wt(a, "sync").status, 0);
+    git(a, "push", "-q", "-u", "--force-with-lease", "origin", "HEAD");
+    assert.match(wt(b, "take", "fix/login").stderr, /TAKEN/);
+  });
+
+  test("giving a todo back frees it, unless work was pushed", () => {
+    const { clones: [a, b] } = team(2);
+    assert.equal(wt(a, "take", "feat/pdf").status, 0);
+    wt(b, "cleanup", "feat/pdf", "--force-abandon");
+    assert.match(wt(b, "take", "feat/pdf").stderr, /TAKEN/, "another computer can't release it");
+    assert.equal(wt(a, "cleanup", "feat/pdf").status, 1, "asks before giving it back");
+    assert.match(wt(a, "cleanup", "feat/pdf", "--force-abandon").stdout, /Released/);
+    assert.equal(wt(b, "take", "feat/pdf").status, 0);
+    const folder = path.join(b, ".worktrees/feat-pdf");
+    write(folder, "work.txt", "x\n");
+    git(folder, "add", "work.txt");
+    git(folder, "commit", "-qm", "work");
+    git(folder, "push", "-q", "origin", "HEAD");
+    assert.match(wt(b, "cleanup", "feat/pdf", "--force-abandon").stdout, /Kept origin\/feat\/pdf/);
+    assert.match(wt(a, "take", "feat/pdf").stderr, /TAKEN/);
+  });
+});
+
 describe("GitHub protection", () => {
   test("requires the checks that CI really creates and parses YAML triggers accurately", async () => {
     const { REQUIRED_CHECKS, ciCoversBranch } = await import("../../scripts/protect-main.mjs");
@@ -1023,6 +1117,17 @@ describe("wiki-lint", () => {
     const res = lint(dir);
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /docs\/raw: 2 file\(s\) no wiki page cites yet: interviews\/kickoff-2\/pm\.json, specs\/new\.md\./);
+  });
+
+  test("reports todos that share an ID, and warns about ones nobody can take", () => {
+    const dir = repo();
+    write(dir, "docs/wiki/index.md", page("[t](./todo.md)\n"));
+    write(dir, "docs/wiki/todo.md", page("- [ ] `feat/a`: One\n- [ ] `T-001` Old style\n"));
+    const old = lint(dir);
+    assert.equal(old.status, 0, old.stderr);
+    assert.match(old.stdout, /no one can take '`T-001` Old style'/);
+    write(dir, "docs/wiki/todo.md", page("- [ ] `feat/a`: One\n- [ ] `feat/a`: Two\n"));
+    assert.match(lint(dir).stderr, /two todos have the ID 'feat\/a'/);
   });
 
   test("accepts only the documented status values", () => {

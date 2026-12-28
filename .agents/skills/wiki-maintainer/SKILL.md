@@ -23,6 +23,7 @@ license: MIT
 | A choice between real options | `decisions/ADR-NNNN-<slug>.md`, from `_template.md` |
 | Screens and components | `design-system.md` |
 | Services, secret names, deploy steps | `deployment/inventory.md` |
+| Work to do later | `todo.md` |
 | Project terms | `glossary.md` |
 
 4. Add the source to `sources:` on every page you changed, for example `sources: ["raw/specs/brief.md"]`. A folder also works.
@@ -32,7 +33,7 @@ license: MIT
 If nothing in a source is worth keeping, tell the user instead of writing filler.
 
 ## Update
-In the same pull request as the code, change the pages it made wrong. Git history is the log, and tasks belong in GitHub Issues.
+In the same pull request as the code, change the pages it made wrong. Git history is the log, and planned work goes in `todo.md`.
 
 ## Lint
 `node scripts/wiki-lint.mjs` finds broken links and sources, pages missing from the index, bad frontmatter, secrets and sources not ingested yet. It can't tell whether a page is true. If asked for a full check, also look for pages that contradict each other or the code.

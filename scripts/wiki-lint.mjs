@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { findSecret } from "../.agents/hooks/lib/secrets.mjs";
+import { TODO_FILE, parseTodos } from "./lib/todo.mjs";
 
 function getRepoRoot() {
   const res = spawnSync("git", ["rev-parse", "--show-toplevel"], {
@@ -152,6 +153,15 @@ for (const md of wikiFiles) {
   const secretLabel = findSecret(text, md);
   if (secretLabel) {
     errors.push(`${relFromRoot}: looks like it contains a ${secretLabel}. Store names only.`);
+  }
+
+  if (relFromRoot === TODO_FILE) {
+    const seen = new Set();
+    for (const { id, text: item } of parseTodos(text)) {
+      if (!id) warnings.push(`${relFromRoot}: no one can take '${item.slice(0, 60)}'. Start it with an ID such as \`feat/short-name\`.`);
+      else if (seen.has(id)) errors.push(`${relFromRoot}: two todos have the ID '${id}'.`);
+      seen.add(id);
+    }
   }
 
   const lineCount = text.split(/\r?\n/).length;

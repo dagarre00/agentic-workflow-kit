@@ -2,16 +2,18 @@
 /**
  * One branch and one folder per task.
  * Usage:
+ *   node scripts/worktree.mjs todo                 lists docs/wiki/todo.md on origin, and who has taken what
+ *   node scripts/worktree.mjs take <id> [--here]   claims a todo for this clone and starts its branch
  *   node scripts/worktree.mjs new <type>/<slug>
  *   node scripts/worktree.mjs status | sync | list
  *   node scripts/worktree.mjs cleanup <branch> [--force-abandon]
  */
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { linkSkills } from "./lib/link-skills.mjs";
-
-const TYPES = ["feat", "fix", "refactor", "docs", "chore", "test", "ci"];
+import { TODO_FILE, TYPES, isBranchName, parseTodos } from "./lib/todo.mjs";
 
 function run(bin, args, cwd) {
   return spawnSync(bin, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
@@ -169,13 +171,81 @@ function pullRequest(branch) {
   return { state, number, head: git(["rev-parse", "FETCH_HEAD"]) };
 }
 
+function checkBranchName(branch) {
+  if (!isBranchName(branch)) fail(`ERROR: '${branch}' must look like <type>/<slug>, where type is one of ${TYPES.join(", ")}.`, 2);
+}
+
+// The type is part of the folder name, so feat/login and fix/login never share a folder.
+const folderFor = (branch) => path.join(mainRoot, ".worktrees", branch.replace("/", "-"));
+
+/** The todos on origin's trunk. Never uses an old copy: that could offer something already finished. */
+function sharedTodos() {
+  if (!hasOrigin) fail("ERROR: todos are claimed on origin, and this repository has no origin.");
+  if (!gitOk(["fetch", "origin", trunk])) fail("ERROR: couldn't reach origin, so there is no way to tell what is taken. Nothing was claimed.");
+  const file = run("git", ["show", `origin/${trunk}:${TODO_FILE}`], mainRoot);
+  if (file.status !== 0) fail(`ERROR: ${trunk} on origin has no ${TODO_FILE}.`);
+  return parseTodos(file.stdout).filter((todo) => todo.id);
+}
+
+function originBranches() {
+  return new Set(lines(git(["ls-remote", "--heads", "origin"])).map((line) => line.split("\t")[1].replace("refs/heads/", "")));
+}
+
+/** Downloads a branch from origin and says who last worked on it, and when. */
+function holder(branch) {
+  if (!gitOk(["fetch", "origin", `refs/heads/${branch}`])) return "unknown";
+  return git(["log", "-1", "--format=%an, %ar", "FETCH_HEAD"]);
+}
+
+/** True when the branch on origin changes no files, so it is only a claim. */
+function isOnlyClaim(branch) {
+  if (!gitOk(["fetch", "origin", trunk]) || !gitOk(["fetch", "origin", `refs/heads/${branch}`])) return false;
+  const tip = git(["rev-parse", "FETCH_HEAD"]);
+  return gitOk(["diff", "--quiet", `origin/${trunk}...${tip}`]);
+}
+
 const commands = {
-  new([branch = ""]) {
-    if (!new RegExp(`^(${TYPES.join("|")})/[a-z0-9][a-z0-9._-]*$`).test(branch)) {
-      fail(`ERROR: '${branch}' must look like <type>/<slug>, where type is one of ${TYPES.join(", ")}.`, 2);
+  todo() {
+    const todos = sharedTodos();
+    if (!todos.length) console.log(`No todos in ${TODO_FILE} on ${trunk}.`);
+    const taken = originBranches();
+    for (const { id, text } of todos) console.log(`${taken.has(id) ? `[taken: ${holder(id)}]` : "[free]"} ${id}: ${text}`);
+  },
+
+  take([id = "", flag]) {
+    checkBranchName(id);
+    if (flag && flag !== "--here") fail("Usage: node scripts/worktree.mjs take <id> [--here]", 2);
+    if (!sharedTodos().some((todo) => todo.id === id)) {
+      fail(`ERROR: '${id}' isn't in ${TODO_FILE} on ${trunk}. It may be finished, or its pull request isn't merged yet.`);
     }
-    // The type is part of the folder name, so feat/login and fix/login never share a folder.
-    const dir = path.join(mainRoot, ".worktrees", branch.replace("/", "-"));
+    const dir = folderFor(id);
+    // Check everything that could stop the branch from starting before claiming it.
+    if (gitOk(["show-ref", "--verify", "--quiet", `refs/heads/${id}`])) fail(`ERROR: this clone already has a branch '${id}'. Continue there: ${findWorktree(id) ?? `git checkout ${id}`}`);
+    if (flag && git(["status", "--porcelain"], here)) fail("ERROR: this folder has uncommitted changes. Commit them first, or leave out --here to get a separate folder.");
+    if (!flag && fs.existsSync(dir)) fail(`ERROR: ${dir} already exists.`);
+
+    // The random line makes every claim a different commit, even for one person on two computers in the same second.
+    const claim = git(["commit-tree", `origin/${trunk}^{tree}`, "-p", `origin/${trunk}`, "-m", `chore: take ${id}`, "-m", `Claim: ${randomUUID()}`]);
+    // The empty lease means "only if this branch doesn't exist". Origin checks that itself, so only one claim can win.
+    const pushed = run("git", ["push", `--force-with-lease=refs/heads/${id}:`, "origin", `${claim}:refs/heads/${id}`], mainRoot);
+    if (pushed.status !== 0) {
+      if (originBranches().has(id)) fail(`TAKEN: '${id}' (${holder(id)}). Pick another one: node scripts/worktree.mjs todo`);
+      fail(`ERROR: couldn't claim '${id}'.\n${pushed.stderr.trim()}`);
+    }
+
+    const start = flag ? ["checkout", "--no-track", "-b", id, claim] : ["worktree", "add", "--no-track", "-b", id, dir, claim];
+    const started = run("git", start, flag ? here : mainRoot);
+    if (started.status !== 0) {
+      const released = gitOk(["push", `--force-with-lease=refs/heads/${id}:${claim}`, "origin", `:refs/heads/${id}`]);
+      fail(`ERROR: couldn't start '${id}', and the claim was ${released ? "released" : "NOT released: delete that branch on origin"}.\n${started.stderr.trim()}`);
+    }
+    if (!flag) linkSkills(dir);
+    console.log(`[ok] '${id}' is yours.\nWork in: ${flag ? here : dir}`);
+  },
+
+  new([branch = ""]) {
+    checkBranchName(branch);
+    const dir = folderFor(branch);
     if (fs.existsSync(dir)) fail(`ERROR: ${dir} already exists.`);
     const base = freshBase();
     git(["worktree", "add", "--no-track", "-b", branch, dir, base]);
@@ -243,7 +313,11 @@ const commands = {
     if (dir) git(["worktree", "remove", ...(abandon ? ["--force"] : []), dir]);
     if (exists) git(["branch", "-D", branch]);
     if (hasOrigin && gitOk(["ls-remote", "--exit-code", "--heads", "origin", branch])) {
-      if (pr.state !== "MERGED") console.log(`Kept origin/${branch}, because its pull request isn't merged.`);
+      // Only the clone that has the branch may release it: another person's work may not be pushed yet.
+      if (abandon && exists && pr.state === "NOT FOUND" && isOnlyClaim(branch)) {
+        const released = gitOk(["push", `--force-with-lease=refs/heads/${branch}:${git(["rev-parse", "FETCH_HEAD"])}`, "origin", `:refs/heads/${branch}`]);
+        console.log(released ? `Released '${branch}'. It had no work on origin, so anyone can take it again.` : `WARNING: couldn't release origin/${branch}.`);
+      } else if (pr.state !== "MERGED") console.log(`Kept origin/${branch}, because its pull request isn't merged. A todo with this ID stays taken until that branch is deleted.`);
       else if (!gitOk(["push", "origin", "--delete", branch])) console.error(`WARNING: couldn't delete origin/${branch}.`);
     }
     const current = run("git", ["symbolic-ref", "--short", "HEAD"], mainRoot).stdout.trim();
@@ -259,5 +333,5 @@ const commands = {
 };
 
 const [name, ...args] = process.argv.slice(2);
-if (!commands[name]) fail("Usage: node scripts/worktree.mjs <new|status|sync|cleanup|list> [args]", 2);
+if (!commands[name]) fail("Usage: node scripts/worktree.mjs <todo|take|new|status|sync|cleanup|list> [args]", 2);
 commands[name](args);

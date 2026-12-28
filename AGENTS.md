@@ -14,13 +14,15 @@ These apply in every tool (Antigravity, Claude Code, Codex).
 
 ## Commands
 - Tests, builds and other noisy commands: `node scripts/run-quiet.mjs <label> -- <command>`
-- Start a branch: `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`. Or `node scripts/worktree.mjs new <type>/<slug>` to work on several at once (no need to read the script). After the merge: `node scripts/worktree.mjs cleanup <branch>`
+- Work on a todo: `node scripts/worktree.mjs todo` lists what is free. Always claim it first with `node scripts/worktree.mjs take <id>`, so nobody else builds the same thing. If it says `TAKEN`, stop and tell the user.
+- Start any other branch: `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`. Or `node scripts/worktree.mjs new <type>/<slug>` to work on several at once (no need to read the script). After the merge: `node scripts/worktree.mjs cleanup <branch>`
 - Check the docs: `node scripts/wiki-lint.mjs`. Check the setup: `node scripts/doctor.mjs`
 
 ## Where things are
 Open only the 1–3 pages the task needs.
 - `docs/wiki/architecture/overview.md`: which files own what. Open it first when you don't know where to look. If it isn't filled in, search the code.
 - `docs/wiki/index.md`: every page, and when to open it.
+- `docs/wiki/todo.md`: planned work.
 - `docs/wiki/testing-strategy.md`: this project's test commands.
 - `docs/raw/`: original sources. The `wiki-maintainer` skill turns them into wiki pages.
 
