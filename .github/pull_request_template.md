@@ -1,5 +1,5 @@
 ## Summary
-- **Todo / story:** <!-- feat/export-invoices, US-001 -->
+- **Todo / story / request:** <!-- feat/export-invoices, US-001, Closes #12 -->
 - **What changed:** <!-- 2-4 bullets -->
 
 ## Checks
@@ -8,7 +8,7 @@
 - [ ] `docs/wiki/` pages this change affects are updated, and `node scripts/wiki-lint.mjs` passed
 - [ ] New services and secret **names** (never values) are in `docs/wiki/deployment/inventory.md`
 - [ ] `pr-reviewer` verdict: <!-- APPROVED_FOR_HUMAN, after how many rounds -->
-- [ ] The finished todo is deleted from `docs/wiki/todo.md`
+- [ ] The finished todo is deleted from `docs/wiki/todo.md`, if it was listed
 
 ## Handoff
 - **Skipped or not checked:** <!-- 1 line -->

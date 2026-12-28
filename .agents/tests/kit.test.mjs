@@ -603,6 +603,7 @@ describe("todo", () => {
   function team(size) {
     const seed = repo();
     write(seed, "docs/wiki/todo.md", LIST);
+    write(seed, ".gitignore", ".worktrees/\n");
     git(seed, "add", ".");
     git(seed, "commit", "-qm", "todo");
     const origin = `${seed}.git`;
@@ -615,8 +616,8 @@ describe("todo", () => {
     return { origin, clones };
   }
   const wt = (dir, ...args) => node("scripts/worktree.mjs", args, dir);
-  const takeAsync = (dir, id) => new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(kit, "scripts/worktree.mjs"), "take", id], { cwd: dir, env: ENV, windowsHide: true });
+  const takeAsync = (dir, ...args) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(kit, "scripts/worktree.mjs"), "take", ...args], { cwd: dir, env: ENV, windowsHide: true });
     let err = "";
     child.stderr.on("data", (d) => (err += d));
     child.on("close", (status) => resolve({ dir, status, err }));
@@ -637,6 +638,39 @@ describe("todo", () => {
     assert.match(listed, /\[taken: test, .*\] feat\/pdf/);
     assert.match(listed, /\[free\] fix\/login/);
     assert.ok(!/feat\/(example|done)/.test(listed));
+  });
+
+  test("--new claims work that isn't listed, once, and shows it to everyone", async () => {
+    const { origin, clones } = team(3);
+    assert.match(wt(clones[0], "take", "feat/chat").stderr, /add --new/);
+    const results = await Promise.all(clones.map((dir) => takeAsync(dir, "feat/chat", "--new")));
+    assert.equal(results.filter((r) => r.status === 0).length, 1, JSON.stringify(results));
+    assert.equal(results.filter((r) => /TAKEN/.test(r.err)).length, 2);
+    git(origin, "branch", "feat/not-a-claim", "main");
+    const listed = wt(clones[0], "todo").stdout;
+    assert.match(listed, /\[taken: test, .*\] feat\/chat \(not in the list\)/);
+    assert.ok(!listed.includes("not-a-claim"));
+    // Works before the project has a todo file, and together with --here.
+    git(clones[1], "rm", "-q", "docs/wiki/todo.md");
+    git(clones[1], "commit", "-qm", "no list");
+    git(clones[1], "push", "-q", "origin", "HEAD:main");
+    assert.equal(wt(clones[1], "take", "fix/typo", "--new", "--here").status, 0);
+    assert.equal(git(clones[1], "branch", "--show-current"), "fix/typo");
+    assert.equal(wt(clones[1], "take", "fix/x", "--nope").status, 2);
+  });
+
+  test("listing todos doesn't weaken --force-with-lease", () => {
+    const { origin, clones: [a, b] } = team(2);
+    assert.equal(wt(a, "take", "feat/pdf", "--here").status, 0);
+    git(b, "fetch", "-q", "origin", "feat/pdf");
+    git(b, "checkout", "-q", "-b", "feat/pdf", "FETCH_HEAD");
+    write(b, "theirs.txt", "x\n");
+    git(b, "add", "theirs.txt");
+    git(b, "commit", "-qm", "their work");
+    git(b, "push", "-q", "origin", "feat/pdf");
+    assert.equal(wt(a, "todo").status, 0);
+    assert.notEqual(run("git", ["push", "--force-with-lease", "origin", "HEAD"], a).status, 0);
+    assert.equal(git(origin, "log", "-1", "--format=%s", "feat/pdf"), "their work");
   });
 
   test("a branch that already exists on origin counts as taken, even with no commits of its own", () => {

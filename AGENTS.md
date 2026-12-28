@@ -14,7 +14,7 @@ These apply in every tool (Antigravity, Claude Code, Codex).
 
 ## Commands
 - Tests, builds and other noisy commands: `node scripts/run-quiet.mjs <label> -- <command>`
-- Work on a todo: `node scripts/worktree.mjs todo` lists what is free. Always claim it first with `node scripts/worktree.mjs take <id>`, so nobody else builds the same thing. If it says `TAKEN`, stop and tell the user.
+- Work on a todo: `node scripts/worktree.mjs todo` lists what is free. Always claim it first with `node scripts/worktree.mjs take <id>`, so nobody else builds the same thing. For new work the user wants to start now, add `--new`. If it says `TAKEN`, stop and tell the user.
 - Start any other branch: `git fetch origin`, then `git checkout --no-track -b <type>/<slug> origin/main`. Or `node scripts/worktree.mjs new <type>/<slug>` to work on several at once (no need to read the script). After the merge: `node scripts/worktree.mjs cleanup <branch>`
 - Check the docs: `node scripts/wiki-lint.mjs`. Check the setup: `node scripts/doctor.mjs`
 
