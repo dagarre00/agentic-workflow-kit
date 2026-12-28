@@ -33,7 +33,7 @@ function isBlockedSecretFile(file, cwd) {
 function checkRead({ paths, bounded, cwd }) {
   for (const file of paths) {
     if (isBlockedSecretFile(file, cwd)) {
-      return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment/inventory.md.`;
+      return `Secret guard: '${file}' holds secret values. Use the names in .env.example or docs/wiki/deployment.md.`;
     }
     if (bounded) continue;
     const full = "/" + file.replace(/\\/g, "/");

@@ -148,6 +148,6 @@ if (!range.includes("--staged") && !range.includes("--cached")) {
 if (problems.size) {
   console.error("ERROR [scan-secrets]: blocked.");
   for (const p of problems) console.error(`  ${p}`);
-  console.error("Keep secret names in docs/wiki/deployment/inventory.md and the values in your vault. For a reviewed false positive, add a comment with `secret-guard: allow` on that line.");
+  console.error("Keep secret names in docs/wiki/deployment.md and the values in your vault. For a reviewed false positive, add a comment with `secret-guard: allow` on that line.");
   process.exit(1);
 }

@@ -1,4 +1,4 @@
-/** Shell-command rules for the guard. Works on bash, PowerShell and cmd syntax. */
+/** Lightweight shell-command accident guard. Not a security boundary (.githooks/ and GitHub enforce the boundary). */
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -7,29 +7,14 @@ import { findSecret, isEnvTemplate, isSecretFile } from "./secrets.mjs";
 const PREFIX_WORDS = new Set(["sudo", "command", "exec", "nohup", "time", "if", "then", "else", "elif", "while", "do", "!", "{"]);
 const FILE_READERS = new Set(["cat", "type", "get-content", "gc", "less", "more", "head", "tail", "bat"]);
 const COPY_CMDS = new Set(["cp", "copy", "copy-item"]);
-const SEARCHERS = new Set(["grep", "rg", "findstr", "select-string"]);
-const AWK_CMDS = new Set(["awk", "gawk", "mawk", "nawk"]);
+const SEARCHERS = new Set(["grep", "rg", "findstr", "select-string", "sed", "awk", "gawk", "mawk", "nawk"]);
 const PS_WRITERS = new Set(["set-content", "sc", "add-content", "ac", "out-file", "tee-object"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "pwsh", "powershell", "cmd"]);
-const NEW_WORKTREE = "Work on a branch: `node scripts/worktree.mjs new <type>/<slug>`.";
+const NEW_BRANCH = "Work on a branch: `git switch -c <type>/<slug>`.";
+const SECRET_HINT = "Use the names in .env.example or docs/wiki/deployment.md.";
 
-const SEARCHER_VAL_OPTS = new Set([
-  "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "--max-depth",
-  "-j", "--threads", "--color", "--encoding", "--type-add", "--ignore-file", "--include", "--exclude", "--exclude-dir",
-  "-e", "--regexp", "-f", "--file",
-]);
-const SED_VAL_OPTS = new Set(["-e", "--expression", "-f", "--file"]);
-const AWK_VAL_OPTS = new Set(["-F", "--field-separator", "-v", "--assign", "-f", "--file"]);
-const TIMEOUT_VAL_OPTS = new Set(["-k", "--kill-after", "-s", "--signal"]);
-const XARGS_VAL_OPTS = new Set([
-  "-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "--arg-file", "--delimiter", "--eof", "--replace",
-  "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var",
-]);
-const ENV_VAL_OPTS = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
-
-/** Splits a command line into commands ({ words, redirects }). Quoted text stays in one word; redirects are separated. */
+/** Splits a shell line into commands ({ words, redirects }), stripping heredoc bodies and respecting quotes. */
 export function parse(source) {
-  // A here-document's body is data, not commands.
   const text = source.replace(/(?<!<)<<(?!<)-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\2(?=\r?\n|$)/g, "$3");
   const commands = [];
   let words = [];
@@ -55,19 +40,12 @@ export function parse(source) {
       const next = text[i + 1];
       if (q) {
         if (c === q) { q = ""; i++; }
-        else if (c === "\\" && q === '"' && next === '"' && /(?:^|[:=])[A-Za-z]:$/.test(tok) && (!text[i + 2] || /[\s;|&()<>]/.test(text[i + 2]))) {
-          tok += c; i++;
-        } else if (c === "\\" && q === '"' && (next === '"' || next === "\\")) { tok += next; i += 2; }
+        else if (c === "\\" && q === '"' && (next === '"' || next === "\\")) { tok += next; i += 2; }
         else { tok += c; i++; }
-      } else if (c === '"' || c === "'") {
-        q = c; i++;
-      } else if (c === "\\" && next && /[\s"'`;|&()<>]/.test(next)) {
-        tok += next; i += 2;
-      } else if (/[\s;|&()<>\n`]/.test(c)) {
-        break;
-      } else {
-        tok += c; i++;
-      }
+      } else if (c === '"' || c === "'") { q = c; i++; }
+      else if (c === "\\" && next && /[\s"'`;|&()<>]/.test(next)) { tok += next; i += 2; }
+      else if (/[\s;|&()<>\n`]/.test(c)) break;
+      else { tok += c; i++; }
     }
     return tok;
   }
@@ -77,15 +55,13 @@ export function parse(source) {
     const next = text[i + 1];
     if (quote) {
       if (c === quote) quote = "";
-      else if (c === "\\" && quote === '"' && next === '"' && /(?:^|[:=])[A-Za-z]:$/.test(word) && (!text[i + 2] || /[\s;|&()<>]/.test(text[i + 2]))) {
-        word += c;
-      } else if (c === "\\" && quote === '"' && (next === '"' || next === "\\")) word += text[++i];
+      else if (c === "\\" && quote === '"' && (next === '"' || next === "\\")) word += text[++i];
       else word += c;
     } else if (c === '"' || c === "'") {
       quote = c;
       word ??= "";
     } else if ((c === "\\" || c === "`") && (next === "\n" || next === "\r")) {
-      i += next === "\r" && text[i + 2] === "\n" ? 2 : 1; // line continuation (LF or CRLF)
+      i += next === "\r" && text[i + 2] === "\n" ? 2 : 1;
     } else if (c === "`") {
       endCommand();
     } else if (c === "\\" && next && /[\s"'`;|&()<>]/.test(next)) {
@@ -103,17 +79,12 @@ export function parse(source) {
       if (word !== null && /^(?:\d+|\*)$/.test(word)) word = null;
       else endWord();
       if (next === "&") {
-        const op = `${c}&`;
         i += 2;
         const target = readToken();
-        if (target && !/^(?:\d+|-)$/.test(target)) redirects.push({ op, target });
-        i--;
-      } else if (c === "<" && next === "<" && text[i + 2] === "<") {
-        i += 3;
-        readToken();
+        if (target && !/^(?:\d+|-)$/.test(target)) redirects.push({ op: `${c}&`, target });
         i--;
       } else if (c === "<" && next === "<") {
-        i += text[i + 2] === "-" ? 3 : 2;
+        i += text[i + 2] === "<" || text[i + 2] === "-" ? 3 : 2;
         readToken();
         i--;
       } else {
@@ -134,6 +105,8 @@ export function parse(source) {
   endCommand();
   return commands;
 }
+
+const programName = (word) => word.replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();
 
 function git(args, cwd) {
   const res = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 2000, windowsHide: true });
@@ -158,112 +131,37 @@ function isBlockedSecretFile(file, dir) {
   return false;
 }
 
-const programName = (word) => word.replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();
-
-/** True for `--long` or for a short flag (alone or grouped), respecting options that take values. */
-function hasFlag(args, short, long = [], reqValShorts = "", reqValLongs = new Set(), optValShorts = "") {
-  const longs = Array.isArray(long) ? long : long ? [long] : [];
+function hasFlag(args, short, longs = [], valOpts = new Set()) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--") break;
     if (a.startsWith("--")) {
       const name = a.split("=")[0];
       if (longs.includes(name)) return true;
-      if (!a.includes("=") && reqValLongs.has(name)) i++;
+      if (!a.includes("=") && valOpts.has(name)) i++;
     } else if (a.startsWith("-") && a.length > 1) {
-      for (let j = 1; j < a.length; j++) {
-        const ch = a[j];
-        if (short && ch === short) return true;
-        if (reqValShorts.includes(ch)) {
-          if (j === a.length - 1) i++;
-          break;
-        }
-        if (optValShorts.includes(ch)) break;
-      }
+      if (valOpts.has(a)) { i++; continue; }
+      if (short && a.slice(1).includes(short)) return true;
     }
   }
   return false;
 }
 
-/** Collects positional args, skipping options and values of options in `valOpts` / `reqValShorts`. */
-function getPositionals(args, valOpts = new Set(), reqValShorts = "", caseInsensitive = false) {
+function positionals(args, valOpts = new Set()) {
   const out = [];
   let afterDash = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (afterDash) { out.push(a); continue; }
     if (a === "--") { afterDash = true; continue; }
-    if (a.startsWith("--")) {
+    if (a.startsWith("-") && a.length > 1) {
       const name = a.split("=")[0];
-      if (!a.includes("=") && valOpts.has(name)) i++;
-    } else if (a.startsWith("-") && a.length > 1) {
-      if (valOpts.has(a) || (caseInsensitive && valOpts.has(a.toLowerCase()))) { i++; continue; }
-      for (let j = 1; j < a.length; j++) {
-        if (reqValShorts.includes(a[j])) {
-          if (j === a.length - 1) i++;
-          break;
-        }
-      }
+      if (!a.includes("=") && (valOpts.has(name) || valOpts.has(name.toLowerCase()))) i++;
     } else {
       out.push(a);
     }
   }
   return out;
-}
-
-function checkPush(args, currentBranch, protectedSet) {
-  const optionsWithValue = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
-  const hasExplicitRepo = args.some((a) => a === "--repo" || a.startsWith("--repo="));
-  const pos = getPositionals(args, optionsWithValue, "o");
-  const refspecs = hasExplicitRepo ? pos : pos.slice(1);
-  const defaultDest = hasFlag(args, null, ["--tags"], "o", optionsWithValue) ? [] : [currentBranch];
-  const destinations = (refspecs.length ? refspecs : defaultDest)
-    .map((r) => r.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, ""))
-    .map((r) => (r === "HEAD" || r === "@" ? currentBranch : r));
-
-  if (destinations.some((d) => protectedSet.has(d)) || hasFlag(args, null, ["--all", "--mirror", "--branches"], "o", optionsWithValue)) {
-    return "Git guard: main only changes through a pull request that a person merges. Push your branch and open one.";
-  }
-  if (hasFlag(args, "f", ["--force"], "o", optionsWithValue) || refspecs.some((r) => r.startsWith("+"))) {
-    return "Git guard: plain force pushes can erase other people's commits. Use --force-with-lease on your own branch.";
-  }
-  return null;
-}
-
-const COMMIT_VAL_LONGS = new Set([
-  "--message", "--file", "--reuse-message", "--reedit-message", "--template",
-  "--author", "--date", "--cleanup", "--fixup", "--squash", "--pathspec-from-file",
-]);
-const PULL_VAL_OPTS = new Set([
-  "-o", "--server-option", "--depth", "--shallow-since", "--shallow-exclude", "--negotiation-tip",
-  "--upload-pack", "-s", "--strategy", "-X", "--strategy-option", "--refmap", "--cleanup",
-]);
-const CHECKOUT_VAL_OPTS = new Set(["-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan", "-U", "--unified", "--conflict"]);
-
-function extractBranchCreate(args) {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--") break;
-    if (a.startsWith("--")) {
-      const [name, ...rest] = a.split("=");
-      if (["--create", "--force-create", "--orphan"].includes(name)) {
-        return a.includes("=") ? rest.join("=") : (args[i + 1] ?? null);
-      }
-      if (!a.includes("=") && CHECKOUT_VAL_OPTS.has(name)) i++;
-    } else if (a.startsWith("-") && a.length > 1) {
-      for (let j = 1; j < a.length; j++) {
-        const ch = a[j];
-        if ("bBcC".includes(ch)) {
-          return j < a.length - 1 ? a.slice(j + 1) : (args[i + 1] ?? null);
-        }
-        if (ch === "U") {
-          if (j === a.length - 1) i++;
-          break;
-        }
-      }
-    }
-  }
-  return null;
 }
 
 function checkGit(words, state) {
@@ -273,13 +171,8 @@ function checkGit(words, state) {
     const w = words[i];
     if (w === "-C") dir = path.resolve(dir, words[++i] ?? ".");
     else if (w.startsWith("-C") && w.length > 2) dir = path.resolve(dir, w.slice(2));
-    else if (w === "-c" || (w.startsWith("-c") && w.length > 2)) {
-      const cfg = w === "-c" ? (words[++i] ?? "") : w.slice(2);
-      if (/^core\.hookspath=/i.test(cfg)) {
-        return "Git guard: overriding core.hooksPath skips the secret check. Fix what the hook reported, or ask the user.";
-      }
-    } else if (w === "--config-env" || w.startsWith("--config-env=")) {
-      const cfg = w === "--config-env" ? (words[++i] ?? "") : w.slice("--config-env=".length);
+    else if (w === "-c" || w.startsWith("-c") || w === "--config-env" || w.startsWith("--config-env=")) {
+      const cfg = (w === "-c" || w === "--config-env") ? (words[++i] ?? "") : w.replace(/^(?:-c|--config-env=)/, "");
       if (/^core\.hookspath=/i.test(cfg)) {
         return "Git guard: overriding core.hooksPath skips the secret check. Fix what the hook reported, or ask the user.";
       }
@@ -288,10 +181,8 @@ function checkGit(words, state) {
     }
   }
   const [sub, ...args] = words.slice(i);
-  if (sub === "commit" && hasFlag(args, "n", ["--no-verify"], "mFCct", COMMIT_VAL_LONGS, "uS")) {
-    return "Git guard: --no-verify skips the secret check. Fix what the hook reported, or ask the user.";
-  }
-  if (sub === "push" && hasFlag(args, null, ["--no-verify"], "o", new Set(["--push-option", "--repo", "--receive-pack", "--exec"]))) {
+  if ((sub === "commit" && hasFlag(args, "n", ["--no-verify"], new Set(["-m", "--message", "-F", "--file"]))) ||
+      (sub === "push" && hasFlag(args, null, ["--no-verify"]))) {
     return "Git guard: --no-verify skips the secret check. Fix what the hook reported, or ask the user.";
   }
 
@@ -302,146 +193,96 @@ function checkGit(words, state) {
   switch (sub) {
     case "checkout":
     case "switch": {
-      if (hasFlag(args, "f", ["--force", "--discard-changes"], "bBcCU", CHECKOUT_VAL_OPTS)) {
+      if (hasFlag(args, "f", ["--force", "--discard-changes"])) {
         return `Git guard: \`git ${sub} --force\` can discard unsaved work. Ask the user first.`;
       }
       const dashAt = args.indexOf("--");
       const afterDash = dashAt >= 0 ? args.slice(dashAt + 1) : [];
-      if (sub === "checkout" && afterDash.length > 0) {
-        if (afterDash.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
-          return "Git guard: `git checkout -- .` can discard unsaved work. Ask the user before discarding changes.";
-        }
-        return null;
+      if (sub === "checkout" && afterDash.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
+        return "Git guard: `git checkout -- .` can discard unsaved work. Ask the user first.";
       }
-      const created = extractBranchCreate(args);
-      const pos = getPositionals(args, CHECKOUT_VAL_OPTS, "bBcCU");
-      if (sub === "checkout" && !created) {
-        if (pos.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
-          return "Git guard: `git checkout .` can discard unsaved work. Ask the user before discarding changes.";
-        }
-        if (pos.length > 1 || hasFlag(args, "p", ["--patch"])) return null; // file checkout, stays on current branch
+      const valOpts = new Set(["-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"]);
+      let created = null;
+      for (let j = 0; j < args.length && args[j] !== "--"; j++) {
+        const a = args[j];
+        if (valOpts.has(a)) { created = args[j + 1] ?? null; break; }
+        const m = /^(?:--(?:create|force-create|orphan)=|-[bBcC])(.+)$/.exec(a);
+        if (m) { created = m[1]; break; }
       }
-      const tracks = hasFlag(args, "t", ["--track"], "bBcCU", CHECKOUT_VAL_OPTS);
-      const hasDashPrev = args.includes("-") && (dashAt < 0 || args.indexOf("-") < dashAt);
-      let name;
-      if (created) {
-        name = created;
-      } else if (hasDashPrev) {
-        name = git(["rev-parse", "--abbrev-ref", "@{-1}"], dir);
-      } else {
-        const target = pos[0];
-        name = tracks && target?.includes("/") ? target.split("/").slice(1).join("/") : target;
+      const pos = positionals(args, valOpts);
+      if (sub === "checkout" && !created && pos.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
+        return "Git guard: `git checkout .` can discard unsaved work. Ask the user first.";
       }
-      const isBranch =
-        Boolean(created) ||
-        sub === "switch" ||
-        tracks ||
-        hasDashPrev ||
-        protectedSet.has(name) ||
-        (name && git(["show-ref", "--verify", `refs/heads/${name}`], dir) !== null);
-      if (isBranch && name) state.branches.set(dir, name);
+      const next = created || (args.includes("-") ? git(["rev-parse", "--abbrev-ref", "@{-1}"], dir) : pos[0]?.replace(/^origin\//, ""));
+      if (next && (created || sub === "switch" || protectedSet.has(next) || git(["show-ref", "--verify", `refs/heads/${next}`], dir) !== null)) {
+        state.branches.set(dir, next);
+      }
       return null;
     }
     case "restore": {
-      const restoreValOpts = new Set(["-s", "--source", "--conflict", "-U", "--unified"]);
-      const stagedOnly = hasFlag(args, "S", ["--staged"], "sU", restoreValOpts) && !hasFlag(args, "W", ["--worktree"], "sU", restoreValOpts);
+      const stagedOnly = hasFlag(args, "S", ["--staged"]) && !hasFlag(args, "W", ["--worktree"]);
       if (stagedOnly) return null;
-      const targets = args.includes("--")
-        ? args.slice(args.indexOf("--") + 1)
-        : getPositionals(args, restoreValOpts, "sU");
-      if (targets.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
-        return "Git guard: `git restore .` can discard unsaved work. Ask the user before discarding changes.";
+      const targets = args.includes("--") ? args.slice(args.indexOf("--") + 1) : positionals(args, new Set(["-s", "--source"]));
+      return targets.some((p) => /^(?:\.\/?|:\/?)$/.test(p))
+        ? "Git guard: `git restore .` can discard unsaved work. Ask the user first."
+        : null;
+    }
+    case "clean":
+      return hasFlag(args, "n", ["--dry-run"]) ? null : "Git guard: `git clean` deletes untracked files. Preview with `git clean -nd` and ask the user first.";
+    case "stash":
+      return args[0] === "drop" || args[0] === "clear" ? `Git guard: \`git stash ${args[0]}\` permanently discards stashed work. Ask the user first.` : null;
+    case "commit":
+      return onProtected() && git(["rev-parse", "--verify", "HEAD"], dir) !== null
+        ? `Git guard: this would commit to '${branch()}'. ${NEW_BRANCH}`
+        : null;
+    case "push": {
+      const valOpts = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
+      const hasRepo = args.some((a) => a === "--repo" || a.startsWith("--repo="));
+      const pos = positionals(args, valOpts);
+      const refspecs = hasRepo ? pos : pos.slice(1);
+      const cur = branch();
+      const dests = (refspecs.length ? refspecs : (hasFlag(args, null, ["--tags"], valOpts) ? [] : [cur]))
+        .map((r) => r.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, ""))
+        .map((r) => (r === "HEAD" || r === "@" ? cur : r));
+      if (dests.some((d) => protectedSet.has(d)) || hasFlag(args, null, ["--all", "--mirror", "--branches"], valOpts)) {
+        return "Git guard: main only changes through a pull request that a person merges. Push your branch and open one.";
+      }
+      if (hasFlag(args, "f", ["--force"], valOpts) || refspecs.some((r) => r.startsWith("+"))) {
+        return "Git guard: plain force pushes can erase commits. Use --force-with-lease on your own branch.";
       }
       return null;
     }
-    case "clean":
-      return hasFlag(args, "n", ["--dry-run"])
-        ? null
-        : "Git guard: `git clean` can permanently delete untracked files. Preview with `git clean -nd` and ask the user first.";
-    case "stash":
-      return args[0] === "drop" || args[0] === "clear"
-        ? `Git guard: \`git stash ${args[0]}\` permanently discards stashed work. Ask the user first.`
-        : null;
-    case "commit":
-      // A new repository's first commit has to go on the default branch.
-      if (onProtected() && git(["rev-parse", "--verify", "HEAD"], dir) !== null) {
-        return `Git guard: this would commit to '${branch()}'. ${NEW_WORKTREE}`;
-      }
-      return null;
-    case "push":
-      return checkPush(args, branch(), protectedSet);
     case "merge":
-      if (onProtected() && !hasFlag(args, null, ["--ff-only", "--abort", "--quit"])) {
-        return `Git guard: this would merge into '${branch()}'. A person merges the pull request, then \`git pull --ff-only\` updates your copy.`;
-      }
-      return null;
+      return onProtected() && !hasFlag(args, null, ["--ff-only", "--abort", "--quit"])
+        ? `Git guard: this would merge into '${branch()}'. A person merges PRs; use \`git pull --ff-only\` after.`
+        : null;
     case "cherry-pick":
     case "revert":
     case "rebase":
     case "am":
-      if (onProtected() && !hasFlag(args, null, ["--abort", "--quit"])) {
-        return `Git guard: \`git ${sub}\` would change '${branch()}' directly. ${NEW_WORKTREE}`;
-      }
-      return null;
-    case "pull": {
-      if (!onProtected()) return null;
-      if (hasFlag(args, null, ["--no-ff"], "osX", PULL_VAL_OPTS)) {
-        return `Git guard: \`git pull --no-ff\` would create a merge commit on '${branch()}'. Use \`git pull --ff-only\`.`;
-      }
-      const refspecs = getPositionals(args, PULL_VAL_OPTS, "osX").slice(1);
-      if (refspecs.some((r) => !protectedSet.has(r.split(":")[0].replace(/^refs\/heads\//, "")))) {
-        return `Git guard: pulling another branch into '${branch()}' would merge into it directly. A person merges pull requests.`;
-      }
-      return null;
-    }
-    case "reset":
-      return args.includes("--hard")
-        ? "Git guard: `git reset --hard` can discard unsaved work. Ask the user before resetting."
+      return onProtected() && !hasFlag(args, null, ["--abort", "--quit"])
+        ? `Git guard: \`git ${sub}\` would change '${branch()}' directly. ${NEW_BRANCH}`
         : null;
+    case "reset":
+      return args.includes("--hard") ? "Git guard: `git reset --hard` can discard unsaved work. Ask the user first." : null;
     case "branch": {
       const deletes = hasFlag(args, "d", ["--delete"]) || hasFlag(args, "D");
-      if (deletes && getPositionals(args).some((b) => protectedSet.has(b))) return "Git guard: the default branch must not be deleted.";
-      if (hasFlag(args, "D") || (deletes && hasFlag(args, "f", ["--force"]))) {
-        return "Git guard: force-deleting a branch can lose commits. `node scripts/worktree.mjs cleanup <branch>` checks first.";
-      }
+      if (deletes && positionals(args).some((b) => protectedSet.has(b))) return "Git guard: the default branch must not be deleted.";
+      if (hasFlag(args, "D") || (deletes && hasFlag(args, "f", ["--force"]))) return "Git guard: force-deleting a branch can lose commits. Use `git branch -d` or ask the user.";
       return null;
     }
     case "worktree":
-      return args[0] === "remove" && hasFlag(args, "f", ["--force"])
-        ? "Git guard: this can delete unsaved work. `node scripts/worktree.mjs cleanup <branch>` checks first."
-        : null;
+      return args[0] === "remove" && hasFlag(args, "f", ["--force"]) ? "Git guard: `git worktree remove --force` can discard unsaved work. Ask the user first." : null;
     case "add":
-      return getPositionals(args).some((f) => isBlockedSecretFile(f, dir)) ? "Secret guard: refusing to stage a secret file." : null;
+      return positionals(args).some((f) => isBlockedSecretFile(f, dir)) ? "Secret guard: refusing to stage a secret file." : null;
     default:
       return null;
   }
 }
 
-const DANGEROUS_DELETE_RE =
-  /^(\/|~|\$HOME|\$\{HOME\}|\$env:(?:userprofile|home|homedrive)|%(?:userprofile|home|systemdrive|homedrive)%|[A-Za-z]:)$/i;
-
-function checkDelete(program, args) {
-  const recursive =
-    hasFlag(args, "r", ["--recursive"]) ||
-    hasFlag(args, "R") ||
-    args.some((a) => /^-(?:rec(?:urse)?|r)$/i.test(a) || /^\/s$/i.test(a));
-  if (!["rm", "rmdir", "rd", "del", "remove-item", "ri"].includes(program) || !recursive) return null;
-  const dangerous = args.some((a) => {
-    const stripped = a.replace(/^-(?:literal)?path[:=]/i, "").replace(/^["']+|["']+$/g, "").replace(/\\/g, "/");
-    const target = /^\/+\**$/.test(stripped)
-      ? "/"
-      : stripped.replace(/(?:\/\*+|\/)+$/, "").replace(/^([A-Za-z]:)\*+$/, "$1");
-    return DANGEROUS_DELETE_RE.test(target) || /(^|\/)\.git$/i.test(target);
-  });
-  return dangerous ? "Git guard: refusing to delete the repository history, a home folder or a drive." : null;
-}
-
 function checkGh(args) {
-  const optsWithVal = new Set(["-R", "--repo", "--hostname", "-H", "-F", "-f", "--field", "--raw-field", "--input", "-X", "--method", "--jq", "-q", "-t", "--template"]);
-  const pos = getPositionals(args, optsWithVal);
-  if (pos[0] === "pr" && pos[1] === "merge") {
-    return "Git guard: a person merges pull requests. Tell the user it is ready for review.";
-  }
+  const pos = positionals(args, new Set(["-R", "--repo", "--hostname", "-H", "-F", "-f", "--field", "--raw-field", "--input", "-X", "--method", "--jq", "-q", "-t", "--template"]));
+  if (pos[0] === "pr" && pos[1] === "merge") return "Git guard: a person merges pull requests. Tell the user it is ready for review.";
   if (pos[0] === "api") {
     let method = null;
     let hasBody = false;
@@ -455,16 +296,39 @@ function checkGh(args) {
     const effective = method || (hasBody ? "POST" : "GET");
     const mergesRest = args.some((a) => /\/pulls\/\d+\/merge\b/.test(a)) && effective !== "GET" && effective !== "HEAD";
     const mergesGraphql = args.some((a) => /\bmergePullRequest\b/.test(a));
-    if (mergesRest || mergesGraphql) {
-      return "Git guard: a person merges pull requests. Tell the user it is ready for review.";
-    }
+    if (mergesRest || mergesGraphql) return "Git guard: a person merges pull requests. Tell the user it is ready for review.";
   }
   return null;
 }
 
-function skipWrapperArgs(args, valOpts, skipExtraPositionals = 0) {
+const DANGEROUS_DELETE_RE = /^(\/|~|\$HOME|\$\{HOME\}|\$env:(?:userprofile|home|homedrive)|%(?:userprofile|home|systemdrive|homedrive)%|[A-Za-z]:)$/i;
+
+function checkDelete(program, args) {
+  const recursive = hasFlag(args, "r", ["--recursive"]) || hasFlag(args, "R") || args.some((a) => /^-(?:rec(?:urse)?|r)$/i.test(a) || /^\/s$/i.test(a));
+  if (!["rm", "rmdir", "rd", "del", "remove-item", "ri"].includes(program) || !recursive) return null;
+  const dangerous = args.some((a) => {
+    const stripped = a.replace(/^-(?:literal)?path[:=]/i, "").replace(/^["']+|["']+$/g, "").replace(/\\/g, "/");
+    const target = /^\/+\**$/.test(stripped) ? "/" : stripped.replace(/(?:\/\*+|\/)+$/, "").replace(/^([A-Za-z]:)\*+$/, "$1");
+    return DANGEROUS_DELETE_RE.test(target) || /(^|\/)\.git$/i.test(target);
+  });
+  return dangerous ? "Git guard: refusing to delete repository history, a home folder, or a drive." : null;
+}
+
+function checkCopy(args, dir) {
+  const pos = positionals(args, new Set(["-t", "--target-directory", "-destination"]));
+  const destFlag = args.findIndex((a) => a === "-t" || a === "--target-directory" || /^-destination$/i.test(a));
+  const target = destFlag >= 0 ? args[destFlag + 1] : (pos.length >= 2 ? pos[pos.length - 1] : null);
+  const sources = destFlag >= 0 ? pos : pos.slice(0, -1);
+  if (sources.some((s) => isBlockedSecretFile(s, dir))) return `Secret guard: refusing to read a secret file. ${SECRET_HINT}`;
+  if (target && isBlockedSecretFile(target, dir) && !(sources.length > 0 && sources.every(isEnvTemplate))) {
+    return "Secret guard: refusing to write a secret file. Ask the user to create or update it.";
+  }
+  return null;
+}
+
+function unwrapPrefix(args, valOpts, skipPos = 0) {
   let i = 0;
-  let skippedPos = 0;
+  let skipped = 0;
   while (i < args.length) {
     const a = args[i];
     if (a === "--") { i++; break; }
@@ -472,100 +336,40 @@ function skipWrapperArgs(args, valOpts, skipExtraPositionals = 0) {
       const name = a.split("=")[0];
       i++;
       if (!a.includes("=") && valOpts.has(name)) i++;
-    } else if (skippedPos < skipExtraPositionals) {
-      skippedPos++;
+    } else if (/^\w+=/.test(a) && skipPos === 0) {
+      i++;
+    } else if (skipped < skipPos) {
+      skipped++;
       i++;
     } else {
       break;
     }
   }
-  if (skippedPos < skipExtraPositionals) i += skipExtraPositionals - skippedPos;
   return args.slice(i);
-}
-
-function checkCopy(args, dir) {
-  let dest = null;
-  const pos = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "-t" || a === "--target-directory" || /^-destination$/i.test(a)) { dest = args[++i]; }
-    else if (a.startsWith("--target-directory=")) { dest = a.slice("--target-directory=".length); }
-    else if (/^-(?:path|literalpath)$/i.test(a)) { pos.push(args[++i] ?? ""); }
-    else if (!a.startsWith("-") && !/^\/[a-z]$/i.test(a)) { pos.push(a); }
-  }
-  const sources = dest ? pos : pos.slice(0, -1);
-  const target = dest ?? (pos.length >= 2 ? pos[pos.length - 1] : null);
-  if (sources.some((s) => isBlockedSecretFile(s, dir))) {
-    return "Secret guard: refusing to read a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
-  }
-  if (target && isBlockedSecretFile(target, dir)) {
-    if (sources.length > 0 && sources.every(isEnvTemplate)) return null;
-    return "Secret guard: refusing to write a secret file. Ask the user to create or update it.";
-  }
-  return null;
-}
-
-function psWriterPath(args) {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (/^-(?:path|literalpath|filepath)$/i.test(a)) return args[i + 1] ?? "";
-    const inline = /^-(?:path|literalpath|filepath)[:=](.+)$/i.exec(a);
-    if (inline) return inline[1];
-  }
-  return getPositionals(args, new Set(["-value", "-encoding", "-width", "-inputobject", "-variable", "-delimiter", "-stream"]), "", true)[0] ?? "";
-}
-
-function psSelectStringFiles(args) {
-  const files = [];
-  let hasPatternFlag = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (/^-(?:path|literalpath)$/i.test(a)) { if (args[i + 1]) files.push(args[++i]); }
-    else if (/^-(?:path|literalpath)[:=](.+)$/i.test(a)) { files.push(a.replace(/^-(?:path|literalpath)[:=]/i, "")); }
-    else if (/^-pattern(?:[:=]|$)/i.test(a)) { hasPatternFlag = true; }
-  }
-  if (files.length) return files;
-  const pos = getPositionals(args, new Set(["-pattern", "-encoding", "-context", "-culture", "-exclude", "-include"]), "", true);
-  return hasPatternFlag ? pos : pos.slice(1);
 }
 
 function checkEntry({ words, redirects }, state) {
   if (redirects.some((r) => isBlockedSecretFile(r.target, state.dir))) {
-    return "Secret guard: refusing to read or write a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
+    return `Secret guard: refusing to read or write a secret file. ${SECRET_HINT}`;
   }
-
   const list = [...words];
   while (list.length && (PREFIX_WORDS.has(list[0]) || /^\w+=/.test(list[0]))) list.shift();
   if (!list.length) return null;
   const [program, args] = [programName(list[0]), list.slice(1)];
 
-  if (program === "env") {
-    const rest = skipWrapperArgs(args, ENV_VAL_OPTS);
-    return rest.length ? checkEntry({ words: rest, redirects: [] }, state) : null;
-  }
-  if (program === "nice") {
-    const rest = skipWrapperArgs(args, new Set(["-n", "--adjustment"]));
+  if (program === "env" || program === "nice" || program === "xargs") {
+    const valOpts = new Set(["-u", "--unset", "-C", "--chdir", "-S", "-n", "--adjustment", "-I", "-L", "-P", "-d", "-E", "-a"]);
+    const rest = unwrapPrefix(args, valOpts);
     return rest.length ? checkEntry({ words: rest, redirects: [] }, state) : null;
   }
   if (program === "timeout" || program === "gtimeout") {
-    const rest = skipWrapperArgs(args, TIMEOUT_VAL_OPTS, 1);
+    const rest = unwrapPrefix(args, new Set(["-k", "--kill-after", "-s", "--signal"]), 1);
     return rest.length ? checkEntry({ words: rest, redirects: [] }, state) : null;
   }
-  if (program === "xargs") {
-    const rest = skipWrapperArgs(args, XARGS_VAL_OPTS);
-    return rest.length ? checkEntry({ words: rest, redirects: [] }, state) : null;
-  }
-  if (
-    program === "run-quiet.mjs" ||
-    program === "run-quiet.sh" ||
-    (["node", "bash", "sh"].includes(program) && args.slice(0, Math.max(0, args.indexOf("--"))).some((a) => /(?:^|[\\/])run-quiet\.(?:mjs|sh)$/i.test(a)))
-  ) {
+  if (program === "run-quiet.mjs" || (program === "node" && args.slice(0, Math.max(0, args.indexOf("--"))).some((a) => /(?:^|[\\/])run-quiet\.mjs$/i.test(a)))) {
     const dash = args.indexOf("--");
-    if (dash >= 0 && args.length > dash + 1) {
-      return checkEntry({ words: args.slice(dash + 1), redirects: [] }, state);
-    }
+    if (dash >= 0 && args.length > dash + 1) return checkEntry({ words: args.slice(dash + 1), redirects: [] }, state);
   }
-
   if (["cd", "pushd", "chdir", "set-location", "sl"].includes(program)) {
     const target = args.find((a) => !/^(-\w+|\/d)$/i.test(a));
     if (target) state.dir = path.resolve(state.dir, target.replace(/^~(?=$|[\\/])/, os.homedir()));
@@ -577,49 +381,20 @@ function checkEntry({ words, redirects }, state) {
   }
   if (COPY_CMDS.has(program)) return checkCopy(args, state.dir);
   if (program === "source" || list[0] === ".") {
-    const target = getPositionals(args)[0];
-    if (target && isBlockedSecretFile(target, state.dir)) {
-      return "Secret guard: refusing to read a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
-    }
-    return null;
+    const target = positionals(args)[0];
+    return target && isBlockedSecretFile(target, state.dir) ? `Secret guard: refusing to read a secret file. ${SECRET_HINT}` : null;
   }
-  if (program === "tee") {
-    if (getPositionals(args).some((f) => isBlockedSecretFile(f, state.dir))) {
-      return "Secret guard: refusing to write a secret file. Ask the user to create or update it.";
-    }
-    return null;
+  if (program === "tee" || PS_WRITERS.has(program)) {
+    const inline = args.map((a) => /^-(?:path|literalpath|filepath)[:=](.+)$/i.exec(a)?.[1]).filter(Boolean);
+    const targets = [...inline, ...positionals(args, new Set(["-value", "-encoding", "-inputobject", "-variable"]))];
+    return targets.some((f) => isBlockedSecretFile(f, state.dir)) ? "Secret guard: refusing to write a secret file. Ask the user to create or update it." : null;
   }
-  if (PS_WRITERS.has(program)) {
-    const target = psWriterPath(args);
-    if (target && isBlockedSecretFile(target, state.dir)) {
-      return "Secret guard: refusing to write a secret file. Ask the user to create or update it.";
-    }
-    return null;
+  if (FILE_READERS.has(program) || SEARCHERS.has(program)) {
+    const inline = args.map((a) => /^-(?:literal)?path[:=](.+)$/i.exec(a)?.[1]).filter(Boolean);
+    const pos = positionals(args, new Set(["-e", "--regexp", "-f", "--file", "-g", "--glob", "-t", "--type", "-F", "-v", "-pattern"]));
+    const files = FILE_READERS.has(program) ? [...inline, ...pos] : [...inline, ...(pos.length > 1 ? pos.slice(1) : pos)];
+    if (files.some((f) => isBlockedSecretFile(f, state.dir))) return `Secret guard: refusing to read a secret file. ${SECRET_HINT}`;
   }
-
-  let files = [];
-  if (FILE_READERS.has(program)) {
-    const inlinePaths = args.map((a) => /^-(?:literal)?path[:=](.+)$/i.exec(a)?.[1]).filter(Boolean);
-    files = [...inlinePaths, ...getPositionals(args)];
-  } else if (program === "select-string") {
-    files = psSelectStringFiles(args);
-  } else if (SEARCHERS.has(program)) {
-    const hasExpr = hasFlag(args, "e", ["--regexp"], "gtTABCmjef", SEARCHER_VAL_OPTS) || hasFlag(args, "f", ["--file"], "gtTABCmjef", SEARCHER_VAL_OPTS);
-    const pos = getPositionals(args, SEARCHER_VAL_OPTS, "gtTABCmjef");
-    files = hasExpr ? pos : pos.slice(1);
-  } else if (program === "sed") {
-    const hasExpr = hasFlag(args, "e", ["--expression"], "ef", SED_VAL_OPTS) || hasFlag(args, "f", ["--file"], "ef", SED_VAL_OPTS);
-    const pos = getPositionals(args, SED_VAL_OPTS, "ef");
-    files = hasExpr ? pos : pos.slice(1);
-  } else if (AWK_CMDS.has(program)) {
-    const hasFile = hasFlag(args, "f", ["--file"], "Fvf", AWK_VAL_OPTS);
-    const pos = getPositionals(args, AWK_VAL_OPTS, "Fvf");
-    files = hasFile ? pos : pos.slice(1);
-  }
-  if (files.some((f) => isBlockedSecretFile(f, state.dir))) {
-    return "Secret guard: refusing to read a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
-  }
-
   if (program === "git") return checkGit(args, state);
   if (program === "gh") return checkGh(args);
   return checkDelete(program, args);

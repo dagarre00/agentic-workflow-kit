@@ -1,0 +1,43 @@
+name: Kit Self-Test
+
+on:
+  pull_request:
+    paths:
+      - ".agents/**"
+      - "scripts/**"
+      - ".claude/**"
+      - ".codex/**"
+      - ".githooks/**"
+      - ".github/workflows/**"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  kit-self-test:
+    # Only runs in the agentic-workflow-kit template repo, never in downstream projects created from it.
+    if: github.event.repository.name == 'agentic-workflow-kit'
+    name: kit-self-test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up clone and run doctor
+        run: node scripts/init-workflow.mjs
+
+      - name: Run kit tests
+        run: node --test .agents/tests/kit.test.mjs

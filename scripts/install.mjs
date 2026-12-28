@@ -26,7 +26,7 @@ if (!top) stop(`ERROR: ${folder} isn't a Git repository.`);
 const target = path.resolve(top);
 if (target === kit) stop("ERROR: that is the kit itself.");
 
-// List tracked kit files only, so local scratch/untracked files (e.g. docs/raw/) are never copied.
+// List tracked kit files only, so local scratch/untracked files (e.g. .tmp/) are never copied.
 const listed = spawnSync("git", ["ls-files", "-z"], { cwd: kit, encoding: "utf8", windowsHide: true });
 if (listed.status !== 0) stop("ERROR: run this from a Git clone of the kit.");
 
@@ -255,7 +255,7 @@ const MERGERS = {
   ".codex/hooks.json": mergeCodexHooks,
 };
 
-const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|\.agents\/kit-manifest\.json|docs\/raw\/interviews\/\d.*|docs\/wiki\/decisions\/ADR-\d+.*\.md)$/;
+const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|\.agents\/kit-manifest\.json|\.agents\/tests\/.*|\.github\/workflows\/ci-kit-self-test\.yml)$/;
 
 for (const rel of listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && fs.existsSync(path.join(kit, f)))) {
   const from = path.join(kit, rel);

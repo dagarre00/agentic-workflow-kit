@@ -25,8 +25,17 @@ const [label, , cmd, ...cmdArgs] = args;
 
 const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", windowsHide: true });
 const repoRoot = top.status === 0 ? top.stdout.trim() : process.cwd();
+const MAX_LOGS = 20;
 const logDir = path.join(repoRoot, ".tmp", "logs");
 fs.mkdirSync(logDir, { recursive: true });
+try {
+  const existing = fs
+    .readdirSync(logDir)
+    .filter((f) => f.endsWith(".log"))
+    .map((f) => ({ f, mtime: fs.statSync(path.join(logDir, f)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime);
+  for (const old of existing.slice(MAX_LOGS - 1)) fs.rmSync(path.join(logDir, old.f), { force: true });
+} catch {}
 const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 17);
 const logFile = path.join(logDir, `${label.replace(/[^A-Za-z0-9._-]+/g, "-")}-${stamp}-${process.pid}.log`);
 const relLog = path.relative(repoRoot, logFile).replace(/\\/g, "/");

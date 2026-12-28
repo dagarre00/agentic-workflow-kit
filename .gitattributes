@@ -1,3 +1,2 @@
-# Git for Windows changes line endings on checkout, which would break these scripts.
+# Git for Windows changes line endings on checkout, which would break shell hooks.
 .githooks/* text eol=lf
-*.sh text eol=lf

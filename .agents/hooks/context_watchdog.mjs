@@ -10,9 +10,8 @@ import { PROJECT_ROOT } from "./lib/harness.mjs";
 const STEP_MILESTONES = [40, 80, 120];
 const TURN_MILESTONES = [12, 24, 36];
 const REMINDER =
-  "This conversation is getting long. Save progress to docs/wiki/todo.md, run noisy commands through " +
-  "`node scripts/run-quiet.mjs`, and read line ranges instead of whole files. At a natural stopping point, " +
-  "suggest a fresh conversation to the user.";
+  "This conversation is getting long. Run noisy commands through `node scripts/run-quiet.mjs` and read line ranges " +
+  "instead of whole files. At a natural stopping point, summarize progress briefly and suggest a fresh conversation.";
 
 const stateFile = path.join(PROJECT_ROOT, ".tmp", "watchdog_state.json");
 

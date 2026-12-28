@@ -210,10 +210,10 @@ const broken = skills.filter((name) => {
   return !fs.existsSync(file) || !fs.existsSync(linked) || !new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`).test(fs.readFileSync(file, "utf8"));
 });
 check(skills.length > 0 && !broken.length, `Every tool can load the ${skills.length} skills${broken.length ? ` (broken: ${broken.join(", ")})` : ""}`, "Run: node scripts/init-workflow.mjs");
-const scripts = ["harvest-debt", "init-workflow", "protect-main", "run-quiet", "scan-secrets", "wiki-lint", "worktree", "lib/link-skills"];
+const scripts = ["init-workflow", "run-quiet", "scan-secrets", "wiki-lint", "lib/link-skills"];
 const badScripts = scripts.filter((s) => run(process.execPath, ["--check", inRoot("scripts", `${s}.mjs`)]).status !== 0);
 check(!badScripts.length, `Scripts are present${badScripts.length ? ` (missing or broken: ${badScripts.join(", ")})` : ""}`);
-check(findSecret("password: correct-horse-battery-staple", "docs/wiki/deployment/inventory.md") !== null, "Secret values in inventory.md are recognised");
+check(findSecret("password: correct-horse-battery-staple", "docs/wiki/deployment.md") !== null, "Secret values in deployment.md are recognised");
 const ciDir = inRoot(".github", "workflows");
 const ci = fs.existsSync(ciDir) && fs.readdirSync(ciDir).some((f) => fs.readFileSync(path.join(ciDir, f), "utf8").includes("scan-secrets.mjs"));
 check(ci, "A CI workflow runs the secret check", "Restore .github/workflows/ci-guardrails.yml.");
@@ -227,4 +227,4 @@ if (failures.length) {
 console.log(`
 All local checks passed. Not checked here:
   - whether Antigravity trusts this folder (its hooks only load if it does)
-  - GitHub branch protection: node scripts/protect-main.mjs --check`);
+  - GitHub branch protection (Settings -> Branches on GitHub)`);

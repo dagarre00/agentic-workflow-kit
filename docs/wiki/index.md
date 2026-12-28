@@ -1,35 +1,11 @@
----
-type: index
-status: active
-sources: []
-verified: 2026-12-27
-stale_after: 30d
----
+# Project Wiki Index
 
-# Project Wiki Index (Progressive Disclosure Catalog)
+> Progressive-disclosure catalog. Open only the 1–2 pages your task needs (skip on Tier 1 trivial changes). Split any page into subpages only when it exceeds ~200 lines, and register new pages here.
 
-> Open only the 1–3 pages you need. Keep one concise line per page.
-
-## Execution & Governance
-- [todo.md](./todo.md) — Prioritized backlog, active worktree branches/PRs, milestones, and blockers.
-- [log.md](./log.md) — Chronological append-only diary of wiki ingests, PR syncs, decisions, and lint passes.
-- [debt-ledger.md](./debt-ledger.md) — Auto-harvested Ponytail `shortcut:` comments and upgrade triggers.
-- [glossary.md](./glossary.md) — Canonical domain terms so code, APIs, and UI share one vocabulary.
-
-## Product & UX
-- [personas/_template.md](./personas/_template.md) — Reusable persona template (replace/add project personas here).
-- [user-stories/_template.md](./user-stories/_template.md) — Reusable user story template linked to personas, FRs, and PRs.
-- [functional-requirements.md](./functional-requirements.md) — Numbered `FR-NNN` functional requirements traceable to tests.
-- [non-functional-requirements.md](./non-functional-requirements.md) — Security, auth boundaries, SLOs, performance, and accessibility floor.
-- [design-system.md](./design-system.md) — Visual tokens, typography, house components, and recorded HTML UI Option Picker choices.
-
-## Architecture & Decisions
-- [architecture/overview.md](./architecture/overview.md) — System context, module boundaries, and high-level data flow.
-- [architecture/data-model.md](./architecture/data-model.md) — Persistent entities, schema invariants, and migration rules.
-- [architecture/api-contracts.md](./architecture/api-contracts.md) — External/internal API schemas, error contracts, and trust boundaries.
-- [decisions/_template.md](./decisions/_template.md) — Reusable ADR template (add project decisions as `ADR-NNNN-<slug>.md`; leave blank while this repo is the kit template).
-
-## Deployment & Verification
-- [deployment/inventory.md](./deployment/inventory.md) — Active cloud services, environments, and required secret **names/vaults/owners ONLY (zero values)**.
-- [deployment/runbooks/deploy-and-rollback.md](./deployment/runbooks/deploy-and-rollback.md) — Standard release preflight, deploy steps, verification, and rollback checklist.
-- [testing-strategy.md](./testing-strategy.md) — Quiet test/lint/typecheck commands, test pyramid, and CI verification matrix.
+| Page | Open when |
+| :--- | :--- |
+| [architecture.md](./architecture.md) | Locating modules, entry points, data models, or API contracts |
+| [commands.md](./commands.md) | Running targeted tests, linters, typechecks, or builds |
+| [user-stories.md](./user-stories.md) | Scoping features, checking acceptance criteria, or understanding user roles |
+| [invariants.md](./invariants.md) | Touching security/auth, data integrity, accessibility, or settled technical choices |
+| [deployment.md](./deployment.md) | Changing env vars, services, or release/rollback steps (**secret names only**) |

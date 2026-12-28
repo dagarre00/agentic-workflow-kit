@@ -10,13 +10,8 @@ permissions:
 
 jobs:
   workflow-guardrails:
-    # scripts/protect-main.mjs requires these job names. Change both together.
-    name: workflow-guardrails (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: workflow-guardrails
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,21 +21,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Set up and check (Unix)
-        if: runner.os != 'Windows'
-        run: ./scripts/init-workflow.sh
+      - name: Lint progressive-disclosure wiki
+        run: node scripts/wiki-lint.mjs
 
-      - name: Set up and check (Windows PowerShell)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: .\scripts\init-workflow.ps1
-
-      - name: Test the kit
-        shell: bash
-        run: node --test .agents/tests/*.test.mjs
-
-      - name: Scan the change for secrets
-        shell: bash
+      - name: Scan change for secrets
         env:
           BASE_REF: ${{ github.base_ref }}
           BEFORE_SHA: ${{ github.event.before }}

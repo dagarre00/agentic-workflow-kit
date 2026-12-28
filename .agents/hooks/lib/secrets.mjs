@@ -129,7 +129,8 @@ const HOME_NPMRC_RE =
 
 /** Returns a label such as "GitHub token", or null. */
 export function findSecret(text, filePath = "") {
-  const isInventory = toPosix(filePath).endsWith("deployment/inventory.md");
+  const posix = toPosix(filePath);
+  const isInventory = /(?:^|\/)(?:docs\/wiki\/deployment\.md|deployment\/inventory\.md)$/.test(posix);
   const patterns = isInventory ? [...SECRET_PATTERNS, ...INVENTORY_PATTERNS] : SECRET_PATTERNS;
   for (const line of String(text || "").split(/\r?\n/)) {
     if (!isInventory && ALLOW_COMMENT_RE.test(line)) continue;
