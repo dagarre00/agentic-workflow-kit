@@ -727,6 +727,21 @@ describe("todo", () => {
     assert.match(wt(b, "cleanup", "feat/pdf", "--force-abandon").stdout, /Kept origin\/feat\/pdf/);
     assert.match(wt(a, "take", "feat/pdf").stderr, /TAKEN/);
   });
+
+  // Runs on Windows too, where these links are junctions and Git doesn't delete them safely.
+  test("cleanup removes the whole folder, and nothing that a link in it points to", () => {
+    const { clones: [a] } = team(1);
+    write(a, "shared/keep.txt", "keep\n");
+    assert.equal(wt(a, "take", "feat/pdf").status, 0);
+    const folder = path.join(a, ".worktrees/feat-pdf");
+    fs.symlinkSync(path.join(a, "shared"), path.join(folder, "node_modules"), "junction");
+    fs.mkdirSync(path.join(folder, "packages/app"), { recursive: true });
+    fs.symlinkSync(path.join(a, "shared"), path.join(folder, "packages/app/linked"), "junction");
+    const res = wt(a, "cleanup", "feat/pdf", "--force-abandon");
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(fs.existsSync(folder), false, "the folder is gone");
+    assert.equal(fs.readFileSync(path.join(a, "shared/keep.txt"), "utf8"), "keep\n");
+  });
 });
 
 describe("GitHub protection", () => {

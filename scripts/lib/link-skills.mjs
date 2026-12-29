@@ -8,7 +8,7 @@ function link(target, at) {
   else fs.symlinkSync(path.relative(path.dirname(at), target), at);
 }
 
-function removeLink(at) {
+export function removeLink(at) {
   try {
     fs.unlinkSync(at);
   } catch {

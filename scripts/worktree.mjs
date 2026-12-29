@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { linkSkills } from "./lib/link-skills.mjs";
+import { linkSkills, removeLink } from "./lib/link-skills.mjs";
 import { TODO_FILE, TYPES, isBranchName, parseTodos } from "./lib/todo.mjs";
 
 function run(bin, args, cwd) {
@@ -161,6 +161,25 @@ function unsavedFiles(dir) {
     })
     .map((file) => `!! ${file}`);
   return [...dirty, ...ignored];
+}
+
+/**
+ * Git for Windows can follow a junction when it deletes a worktree, which deletes files outside it, or leave the folder behind.
+ * Unlinking them first means only the worktree's own files go. Git deletes the links it tracks itself.
+ */
+function unlinkJunctions(dir) {
+  const tracked = new Set(git(["ls-files", "-z"], dir).split("\0"));
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) walk(full);
+      // Windows also lists online-only cloud files as links, so check again before removing one.
+      if (!entry.isSymbolicLink() || !fs.lstatSync(full).isSymbolicLink()) continue;
+      const rel = path.relative(dir, full).replace(/\\/g, "/");
+      if (!tracked.has(rel) || isManagedSkillLink(dir, rel)) removeLink(full);
+    }
+  };
+  walk(dir);
 }
 
 /** The pull request's state, and the commits on `branch` that it doesn't contain. */
@@ -328,6 +347,7 @@ const commands = {
     }
 
     // Without --force, git refuses to delete tracked/untracked changes; unsavedFiles() above also guards ignored files.
+    if (dir && process.platform === "win32") unlinkJunctions(dir);
     if (dir) git(["worktree", "remove", ...(abandon ? ["--force"] : []), dir]);
     if (exists) git(["branch", "-D", branch]);
     if (hasOrigin && gitOk(["ls-remote", "--exit-code", "--heads", "origin", branch])) {
