@@ -73,7 +73,7 @@ One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 to
 | :--- | :--- |
 | `ponytail-coder` | Write the smallest complete change, with tests |
 | `git-autopilot` | Go from branch to pull request to cleanup |
-| `pr-reviewer` | Review a change before a person does |
+| `pr-reviewer` | Review a risky or large change before a person does |
 | `wiki-maintainer` | Ingest sources into `docs/wiki/`, keep it correct and lint it |
 | `decision-pages` | Settle requirements with an HTML interview, or compare live design options |
 

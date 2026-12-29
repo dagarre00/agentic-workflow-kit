@@ -1,6 +1,6 @@
 ---
 name: pr-reviewer
-description: Review a branch or pull request for bugs, security problems and missing tests. Use before a person reviews it.
+description: Review a branch or pull request for bugs, security problems and missing tests. Use for risky or large changes, or when asked. Not for routine ones.
 license: MIT
 ---
 
@@ -12,7 +12,7 @@ Run this in a fresh subagent if your tool has them, otherwise in a new conversat
 - The diff: `git diff origin/main...HEAD` or `gh pr diff <num>`
 - The touched code and its direct callers. A diff alone hides broken callers.
 - `docs/wiki/non-functional-requirements.md`
-- After round 1, the findings the author rejected and why. Don't raise those again.
+- In round 2, the findings from round 1. Check those fixes only, and don't raise again what the author rejected with a reason.
 
 ## Look for
 1. **Bugs:** edge cases, race conditions, partial failures, broken callers, and missing, blank or null data that silently skips a check.
@@ -34,6 +34,6 @@ For each finding:
 End with one verdict:
 - `APPROVED_FOR_HUMAN`: no findings
 - `CHANGES_REQUESTED`: findings remain
-- `ESCALATE_TO_HUMAN`: still unresolved after round 3. Describe the trade-off neutrally.
+- `ESCALATE_TO_HUMAN`: still unresolved after round 2. Describe the trade-off neutrally.
 
-One round is the default. Do another, up to three, only for risky changes (login, payments, stored data, security, public APIs, deployment) or after a `CRITICAL` or `MAJOR` finding. Never merge.
+One round is the default. A second and last one only checks the fix for a `CRITICAL` or `MAJOR` finding. Never merge.
