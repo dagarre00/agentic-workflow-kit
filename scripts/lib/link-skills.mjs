@@ -25,14 +25,14 @@ export function pruneLinks(dir, shared) {
   }
 }
 
-/** Keeps the link out of `git status` and `git add`. */
-function hideFromGit(root, rel) {
+function excludeIfUntracked(root, rel) {
   const tracked = spawnSync("git", ["ls-files", "--error-unmatch", rel], { cwd: root, windowsHide: true }).status === 0;
   if (tracked) {
-    if (process.platform !== "win32") return;
-    // On Windows, Git sees a tracked NTFS junction as modified unless skip-worktree is set. `git add .` would still
-    // stage copies of the files behind it, so it is excluded below too.
-    spawnSync("git", ["update-index", "--skip-worktree", rel], { cwd: root, windowsHide: true });
+    // On Windows, Git sees a tracked NTFS junction as modified unless skip-worktree is set.
+    if (process.platform === "win32") {
+      spawnSync("git", ["update-index", "--skip-worktree", rel], { cwd: root, windowsHide: true });
+    }
+    return;
   }
   const gitDir = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8", windowsHide: true });
   if (gitDir.status !== 0) return;
@@ -64,26 +64,26 @@ export function linkSkills(root) {
       const destStat = fs.lstatSync(dest, { throwIfNoEntry: false });
       if (!destStat) {
         link(src, dest);
-        hideFromGit(root, `.claude/skills/${name}`);
+        excludeIfUntracked(root, `.claude/skills/${name}`);
       } else if (destStat.isSymbolicLink() && !fs.existsSync(dest)) {
         removeLink(dest);
         link(src, dest);
-        hideFromGit(root, `.claude/skills/${name}`);
+        excludeIfUntracked(root, `.claude/skills/${name}`);
       } else if (fs.realpathSync(dest) !== fs.realpathSync(src)) {
         conflicts.push(name);
       } else {
-        hideFromGit(root, `.claude/skills/${name}`);
+        excludeIfUntracked(root, `.claude/skills/${name}`);
       }
     }
     return conflicts;
   }
   if (stat?.isSymbolicLink() && fs.existsSync(at)) {
     if (fs.realpathSync(at) !== fs.realpathSync(shared)) return [".claude/skills"];
-    hideFromGit(root, ".claude/skills");
+    excludeIfUntracked(root, ".claude/skills");
     return [];
   }
   if (stat) removeLink(at); // a broken link, junction, or the text file that Git for Windows leaves in place of a link
   link(shared, at);
-  hideFromGit(root, ".claude/skills");
+  excludeIfUntracked(root, ".claude/skills");
   return [];
 }

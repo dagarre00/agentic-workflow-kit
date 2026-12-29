@@ -49,10 +49,15 @@ const PLACEHOLDER_RE =
 const PATH_OR_REF_RE =
   /^(?:\.\.?\/|\/|~\/)|^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$|\.(?:pem|key|crt|cer|pub|p12|pfx|jks|json|ya?ml|toml|ini|env|txt|conf|cfg|js|ts|py|sh)$/i;
 
-function isLocalHost(hostPort) {
+// Domains set aside for documentation and tests (RFC 2606), so no real server is on one.
+const RESERVED_HOST_RE = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid)$/;
+
+/** True for a host on this machine or in a documentation example. */
+function isHarmlessHost(hostPort) {
   const end = hostPort.indexOf("]");
-  const host = (hostPort.startsWith("[") && end > 0 ? hostPort.slice(1, end) : hostPort.split(":")[0]).toLowerCase();
+  const host = (hostPort.startsWith("[") && end > 0 ? hostPort.slice(1, end) : hostPort.split(":")[0]).toLowerCase().replace(/[^\w-]+$/, "");
   return (
+    RESERVED_HOST_RE.test(host) ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host === "127.0.0.1" ||
@@ -76,7 +81,9 @@ function hasSecretConnectionString(line) {
   if (!line.includes("://")) return false;
   CONN_STRING_RE.lastIndex = 0;
   for (const [, user, pass, hostPort] of line.matchAll(CONN_STRING_RE)) {
-    if (!isLocalHost(hostPort) && !isVarRef(user, pass)) return true;
+    // The @ may belong to the password or to text after the URL, so every part that could be a host has to be harmless.
+    const hosts = [...pass.split("@").slice(1), hostPort].flatMap((part) => part.split(/[,;|]/)).filter(Boolean);
+    if (!hosts.every(isHarmlessHost) && !isVarRef(user, pass)) return true;
   }
   return false;
 }

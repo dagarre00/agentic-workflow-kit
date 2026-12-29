@@ -109,7 +109,7 @@ for (const harness of HARNESSES) {
     continue;
   }
   const missed = Object.entries(harness.tools).filter(([tool, args]) => !guardBlocks(harness, tool, args)).map(([tool]) => tool);
-  check(!missed.length, `${harness.name}: blocks pushes to main and .env access${missed.length ? ` (not guarded: ${missed.join(", ")})` : ""}`, `Compare ${harness.file} with the kit's copy.`);
+  check(!missed.length, `${harness.name}: blocks pushes to main and .env access${missed.length ? ` (not guarded: ${missed.join(", ")})` : ""}`, `Compare ${harness.file} and .agents/hooks/lib/harness.mjs with the kit's copies.`);
 }
 const agy = HARNESSES[0];
 check(!guardBlocks(agy, "run_command", { CommandLine: "git status" }), "Ordinary commands are allowed");

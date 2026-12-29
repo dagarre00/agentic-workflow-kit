@@ -52,8 +52,8 @@ describe("setup and doctor", () => {
     assert.deepEqual(results, expected);
   });
 
-  // On Windows the link is a junction, and `git add .` used to stage copies of the files behind it.
-  test("the tracked skills link stays a link after git add", () => {
+  // On Windows the link is a junction, and `git add .` stages copies of the files behind it.
+  test("a commit after git add . keeps the tracked skills link", () => {
     const origin = installed();
     const blob = run("git", ["hash-object", "-w", "--stdin"], origin, { input: "../.agents/skills" }).stdout.trim();
     git(origin, "add", ".");
@@ -66,9 +66,19 @@ describe("setup and doctor", () => {
     for (const all of [".", "-A"]) {
       write(dir, "a.txt", `${all}\n`);
       git(dir, "add", all);
-      assert.equal(git(dir, "diff", "--cached", "--name-only"), "a.txt");
-      git(dir, "commit", "-qm", "work"); // the pre-commit hook rejects copies too
+      git(dir, "commit", "-qm", "work");
+      assert.equal(git(dir, "show", "--name-only", "--format="), "a.txt");
+      assert.equal(git(dir, "status", "--porcelain"), "");
     }
+    write(dir, ".agents/skills/pr-reviewer/SKILL.md", "---\nname: pr-reviewer\n---\nedited\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "edit a skill");
+    assert.equal(git(dir, "show", "--name-only", "--format="), ".agents/skills/pr-reviewer/SKILL.md");
+    const before = git(dir, "rev-parse", "HEAD");
+    git(dir, "add", ".");
+    run("git", ["commit", "-qm", "nothing"], dir);
+    assert.equal(git(dir, "rev-parse", "HEAD"), before, "no empty commit");
+    assert.equal(git(dir, "status", "--porcelain"), "");
     assert.match(git(dir, "ls-files", "-s", ".claude/skills"), /^120000 /);
     assert.ok(fs.existsSync(path.join(dir, ".claude/skills/pr-reviewer/SKILL.md")));
   });
