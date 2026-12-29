@@ -5,13 +5,14 @@ A starter kit for projects where AI agents write the code, docs and pull request
 It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex**, on macOS, Linux and Windows. It needs Git and Node.js 20.11 or later, and has no other dependencies. The GitHub CLI (`gh`) is needed for pull requests and cleanup.
 
 ## What you get
-- **Shared instructions.** One short `AGENTS.md`, plus five skills in `.agents/skills/` that load only when needed.
+- **Shared instructions.** One short `AGENTS.md`, plus four skills in `.agents/skills/` that load only when needed.
 - **A guard against accidents.** It stops agents from committing or pushing to `main`, merging pull requests, or writing secrets into files.
 - **A secret check** on every commit and in CI.
+- **A review reminder.** A pull request that changes more than 400 lines or touches risky paths, such as login code, migrations or CI, gets a warning to run `pr-reviewer`.
 - **One folder per task**, with a cleanup that stops if anything would be lost.
 - **A shared todo list** in `docs/wiki/todo.md`. Taking an item claims it on GitHub, so two people's agents can't take the same one. Other people can request work by opening a GitHub issue, and you decide what goes on the list. On a public repository anyone can open one, unless you limit it under Settings → Features → Issues.
 - **Offline HTML pages** for interviews and design choices, which you can send to anyone.
-- **Project docs** in `docs/wiki/`: personas, user stories, requirements, decisions and architecture. Drop a source in `docs/raw/` and ask the agent to ingest it. A checker finds broken links, missing pages and sources nobody has ingested yet.
+- **Project docs** in `docs/wiki/`. A new project starts with five pages. The agent adds personas, user stories, decisions and others from templates when there is something to put in them. Drop a source in `docs/raw/` and ask the agent to ingest it. A checker finds broken links, missing pages and sources nobody has ingested yet.
 
 ## Set up
 
@@ -49,7 +50,7 @@ Run this with an account that has admin rights. Every change then needs a pull r
 | Layer | Stops | Limits |
 | :--- | :--- | :--- |
 | GitHub branch protection | Direct pushes to `main`, merges with failing checks | Public repositories only on GitHub Free. Off until you run the command above |
-| CI | Secrets in a pull request, a broken setup | Runs after the push, so a leaked secret must still be revoked |
+| CI | Secrets in a pull request, broken links in `docs/wiki/`, a broken setup | Runs after the push, so a leaked secret must still be revoked. The review reminder only warns |
 | Git hooks | Commits with secrets, pushes to `main` | Off until setup runs in that clone. `--no-verify` skips them |
 | Agent guard | Common accidents, before they run | Reads command text, so unusual commands get past it. If it breaks, it lets commands through |
 
@@ -71,18 +72,15 @@ One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 to
 
 | Skill | Use it to |
 | :--- | :--- |
-| `ponytail-coder` | Write the smallest complete change, with tests |
 | `git-autopilot` | Go from branch to pull request to cleanup |
 | `pr-reviewer` | Review a risky or large change before a person does |
 | `wiki-maintainer` | Ingest sources into `docs/wiki/`, keep it correct and lint it |
 | `decision-pages` | Settle requirements with an HTML interview, or compare live design options |
 
-`ponytail-coder` is this kit's own version of [Ponytail](https://github.com/DietrichGebert/ponytail) (MIT). It doesn't install or download anything from that project.
-
 ## Changing the kit
 Rules live in shared files. The parts specific to one tool are `.agents/hooks/lib/harness.mjs`, `scripts/lib/link-skills.mjs` and these configs: `.agents/hooks.json` (Antigravity), `.claude/settings.json` (Claude Code) and `.codex/` (Codex).
 
-**Template repo rule:** This repository is a starter template. Keep `docs/wiki/` (including `decisions/_template.md`), `docs/raw/`, and `AGENTS.md` free of kit-specific ADRs, interview archives, project rules, or wiki entries. Record kit design changes in commits and pull requests instead.
+**Template repo rule:** This repository is a starter template. Keep `docs/wiki/`, `docs/raw/`, and `AGENTS.md` free of kit-specific ADRs, interview archives, project rules, or wiki entries. Record kit design changes in commits and pull requests instead.
 
 After a change, run the tests. While working, run only the file you need, such as `guard.test.mjs`:
 ```bash
