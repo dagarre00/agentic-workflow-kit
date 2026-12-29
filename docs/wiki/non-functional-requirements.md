@@ -13,7 +13,7 @@ sources: []
 - Enforce authentication & authorization checks on every protected route/query (deny by default).
 - **Fail closed:** missing or unknown tenant, auth, or privacy context falls back to the strictest (offline/local) mode. Never silently skip a check or call an external API.
 - **Minimal external payloads:** strip local file paths, usernames, secrets, and unneeded fields before sending data to external APIs or LLMs.
-- Never log, commit, or store raw credentials in repository files or [deployment/inventory.md](./deployment/inventory.md).
+- Never log, commit, or store raw credentials in repository files, including `deployment/inventory.md`.
 
 ## Reliability & Data Integrity
 - Never swallow errors that could cause silent data loss or partial writes.

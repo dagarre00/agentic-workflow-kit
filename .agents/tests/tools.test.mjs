@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { describe, test } from "node:test";
-import { isWin, kit, node, repo, run, TOKEN, write } from "./helpers.mjs";
+import { isRisky, parseNumstat } from "../../scripts/review-gate.mjs";
+import { ENV, git, isWin, kit, node, repo, run, TOKEN, write } from "./helpers.mjs";
 
 describe("run-quiet", () => {
   const quiet = (code) => node("scripts/run-quiet.mjs", ["t", "--", process.execPath, "-e", code], repo());
@@ -56,8 +57,9 @@ describe("run-quiet", () => {
   test("arguments with spaces and quotes arrive intact", () => {
     const dir = repo();
     write(dir, "args.js", "require('fs').writeFileSync('out.json', JSON.stringify(process.argv.slice(2)))");
-    node("scripts/run-quiet.mjs", ["t", "--", process.execPath, "args.js", "a b", 'say "hi"', "x&y"], dir);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")), ["a b", 'say "hi"', "x&y"]);
+    const args = ["a b", 'say "hi"', "x&y", 'say "x&y" | z', "%PATH%", 'up "50%" & %PATH%', "%", "x^y z", "C:\\my dir\\", 'a\\"b c', "C:\\%TEMP%\\x"];
+    node("scripts/run-quiet.mjs", ["t", "--", process.execPath, "args.js", ...args], dir);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")), args);
   });
 });
 
@@ -107,6 +109,18 @@ describe("wiki-lint", () => {
     assert.match(lint(dir).stderr, /two todos have the ID 'feat\/a'/);
   });
 
+  test("accepts a page made from each of wiki-maintainer's templates, next to the starter pages", () => {
+    const dir = repo();
+    const templates = path.join(kit, ".agents/skills/wiki-maintainer/resources");
+    fs.cpSync(path.join(kit, "docs"), path.join(dir, "docs"), { recursive: true });
+    fs.cpSync(templates, path.join(dir, "docs/wiki"), { recursive: true, errorOnExist: true, force: false });
+    const pages = fs.readdirSync(templates, { recursive: true }).map((f) => f.replace(/\\/g, "/")).filter((f) => f.endsWith(".md"));
+    assert.ok(pages.length >= 7, pages.join());
+    fs.appendFileSync(path.join(dir, "docs/wiki/index.md"), pages.map((f) => `- [${f}](./${f})\n`).join(""));
+    const res = lint(dir);
+    assert.equal(res.status, 0, res.stderr);
+  });
+
   test("accepts only the documented status values", () => {
     const dir = repo();
     const withStatus = (status) => {
@@ -125,6 +139,59 @@ describe("wiki-lint", () => {
     const blank = withStatus("");
     assert.equal(blank.status, 1);
     assert.match(blank.stderr, /missing required key 'status'/);
+  });
+});
+
+describe("review-gate", () => {
+  const gate = (dir, base = "main", env = {}) => node("scripts/review-gate.mjs", [base], dir, { env: { ...ENV, GITHUB_ACTIONS: "", ...env } });
+  const change = (files) => {
+    const dir = repo("feat/x");
+    for (const [file, text] of Object.entries(files)) write(dir, file, text);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "change");
+    return dir;
+  };
+
+  test("asks for a review over 400 lines, not counting lockfiles and generated files", () => {
+    assert.match(gate(change({ "src/a.js": "x\n".repeat(400), "package-lock.json": "x\n".repeat(900), "web/dist/app.js": "x\n".repeat(900) })).stdout, /^No review needed .*\(400 changed lines\)/);
+    assert.match(gate(change({ "src/a.js": "x\n".repeat(401) })).stdout, /^Review needed: 401 changed lines/);
+  });
+  test("knows risky paths by whole words, and leaves out docs", () => {
+    for (const file of [".agents/hooks/lib/commands.mjs", ".agents/hooks.json", ".claude/settings.json", ".codex/hooks.json", ".githooks/pre-push", ".github/workflows/ci.yml", "db/migrations/001_init.py", "src/authMiddleware.ts", "src/OAuthClient.cs", "api/user_permissions.py", "infra/main.tf", "Dockerfile", "app/billing/page.tsx"]) assert.ok(isRisky(file), file);
+    for (const file of ["src/authors.ts", "src/design-tokens.css", "docs/wiki/deployment/inventory.md", "docs/auth.md", "README.md", ".vscode/settings.json", ".agents/skills/git-autopilot/SKILL.md", "src/index.ts"]) assert.ok(!isRisky(file), file);
+  });
+  test("a file moved out of a risky folder still counts, and its lines aren't counted twice", () => {
+    const dir = repo();
+    write(dir, "src/auth/check.js", "x\n".repeat(900));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "auth");
+    git(dir, "checkout", "-qb", "feat/x");
+    fs.mkdirSync(path.join(dir, "src/lib"));
+    git(dir, "mv", "src/auth/check.js", "src/lib/check.js");
+    git(dir, "commit", "-qm", "move");
+    assert.match(gate(dir).stdout, /^Review needed: risky paths: src\/lib\/check\.js\./);
+    assert.deepEqual(parseNumstat("1\t2\ta.js\0-\t-\tlogo.png\x000\t3\t\0old.js\0new.js\0"), [
+      { paths: ["a.js"], lines: 3 }, { paths: ["logo.png"], lines: 0 }, { paths: ["old.js", "new.js"], lines: 3 },
+    ]);
+  });
+  test("warns in GitHub Actions without failing, and a file name can't add a command", { skip: isWin && "Windows has no line breaks in file names" }, () => {
+    const res = gate(change({ "src/auth/100%\n::error::x.js": "x\n" }), "main", { GITHUB_ACTIONS: "true" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^::warning title=Review needed::Review needed: risky paths: src\/auth\/100%25\?::error::x\.js\.[^\n]*\n$/);
+  });
+  test("asks for a review of a new comment that turns off the secret check, but not of its removal", () => {
+    const line = "const id = 1; // secret-guard: allow\n";
+    const dir = change({ "src/a.js": line });
+    assert.match(gate(dir).stdout, /^Review needed: 1 new secret-guard: allow comment/);
+    git(dir, "checkout", "-qb", "feat/y");
+    write(dir, "src/a.js", "const id = 1;\n");
+    git(dir, "commit", "-qam", "remove");
+    assert.match(gate(dir, "feat/x").stdout, /^No review needed/);
+  });
+  test("fails on an unknown base instead of saying no review is needed", () => {
+    const res = gate(repo(), "origin/nope");
+    assert.equal(res.status, 2);
+    assert.equal(res.stdout, "");
   });
 });
 

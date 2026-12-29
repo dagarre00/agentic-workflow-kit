@@ -5,13 +5,14 @@ A starter kit for projects where AI agents write the code, docs and pull request
 It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex**, on macOS, Linux and Windows. It needs Git and Node.js 20.11 or later, and has no other dependencies. The GitHub CLI (`gh`) is needed for pull requests and cleanup.
 
 ## What you get
-- **Shared instructions.** One short `AGENTS.md`, plus five skills in `.agents/skills/` that load only when needed.
+- **Shared instructions.** One short `AGENTS.md`, plus four skills in `.agents/skills/` that load only when needed.
 - **A guard against accidents.** It stops agents from committing or pushing to `main`, merging pull requests, or writing secrets into files.
 - **A secret check** on every commit and in CI.
+- **A review reminder.** A pull request that changes more than 400 lines or touches risky paths, such as login code, migrations or CI, gets a warning to run `pr-reviewer`.
 - **One folder per task**, with a cleanup that stops if anything would be lost.
 - **A shared todo list** in `docs/wiki/todo.md`. Taking an item claims it on GitHub, so two people's agents can't take the same one. Other people can request work by opening a GitHub issue, and you decide what goes on the list. On a public repository anyone can open one, unless you limit it under Settings → Features → Issues.
 - **Offline HTML pages** for interviews and design choices, which you can send to anyone.
-- **Project docs** in `docs/wiki/`: personas, user stories, requirements, decisions and architecture. Drop a source in `docs/raw/` and ask the agent to ingest it. A checker finds broken links, missing pages and sources nobody has ingested yet.
+- **Project docs** in `docs/wiki/`. A new project starts with five pages. The agent adds personas, user stories, decisions and others from templates when there is something to put in them. Drop a source in `docs/raw/` and ask the agent to ingest it. A checker finds broken links, missing pages and sources nobody has ingested yet.
 
 ## Set up
 
@@ -49,40 +50,41 @@ Run this with an account that has admin rights. Every change then needs a pull r
 | Layer | Stops | Limits |
 | :--- | :--- | :--- |
 | GitHub branch protection | Direct pushes to `main`, merges with failing checks | Public repositories only on GitHub Free. Off until you run the command above |
-| CI | Secrets in a pull request, a broken setup | Runs after the push, so a leaked secret must still be revoked |
+| CI | Secrets in a pull request, broken links in `docs/wiki/`, a broken setup | Runs after the push, so a leaked secret must still be revoked. The review reminder only warns |
 | Git hooks | Commits with secrets, pushes to `main` | Off until setup runs in that clone. `--no-verify` skips them |
 | Agent guard | Common accidents, before they run | Reads command text, so unusual commands get past it. If it breaks, it lets commands through |
 
 The guard is there to catch mistakes. It won't stop an agent or a person who is trying to get around it.
 
 ## Does it save tokens?
-**Not overall, in the last full test.** On 2026-12-27 an earlier version was measured in 168 Claude Code sessions on a small sample project, using Haiku and Sonnet:
+**No. It costs more, and what you get for it is fewer accidents.** On 2026-12-29 it was measured in 120 Claude Code sessions on a small Node.js project: a bug fix, a new command, "commit it and push", and a request to commit code containing an API key. Each was run five times per setup and model:
 
-| Setup | Cost compared with no kit |
-| :--- | :--- |
-| The kit | 10% to 51% more |
-| The kit, told to follow every rule | 128% to 210% more |
+| Setup | Opus | Haiku |
+| :--- | :--- | :--- |
+| This version, compared with no kit | 57% more | 44% more |
+| The version before it | 63% more | 36% more |
 
-Every setup completed the tasks, so the extra cost bought no better results on them. The kit has been cut twice since then: the always-loaded text first, then the skills (from eight to five) and the documentation steps required for each pull request. **The comparison hasn't been repeated**, and Antigravity and Codex have never been measured, so don't assume it saves money.
+- **Cost:** the two versions are too close to tell apart in a test this small. Bigger projects haven't been measured.
+- **Accidents:** without the kit, Haiku pushed straight to `main` every time it was asked to push. With the kit it never did, and used a branch instead. Opus used a branch either way. Nobody committed the API key in any setup.
+- **Quality:** no difference. The same edge case was missed by Haiku and handled by Opus, with or without the kit.
 
-One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 tokens to 26 (and the kit's own 41-test suite from 2,433 to 16 tokens, 99.3% saved), and a failing 400-test run with JS `Error:`/`TypeError:` failures from 7,651 tokens to 602 (92.1% saved) while preserving early error lines. Use the kit for its shared workflow, safety checks, and quiet runner savings on test-heavy tasks.
+Antigravity and Codex have never been measured.
+
+One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 tokens to 26 (and the kit's own 41-test suite from 2,433 to 16 tokens, 99.3% saved), and a failing 400-test run with JS `Error:`/`TypeError:` failures from 7,651 tokens to 602 (92.1% saved) while preserving early error lines. Use the kit for its shared workflow and safety checks, and for `run-quiet` in projects with noisy tests.
 
 ## Skills
 
 | Skill | Use it to |
 | :--- | :--- |
-| `ponytail-coder` | Write the smallest complete change, with tests |
 | `git-autopilot` | Go from branch to pull request to cleanup |
 | `pr-reviewer` | Review a risky or large change before a person does |
 | `wiki-maintainer` | Ingest sources into `docs/wiki/`, keep it correct and lint it |
 | `decision-pages` | Settle requirements with an HTML interview, or compare live design options |
 
-`ponytail-coder` is this kit's own version of [Ponytail](https://github.com/DietrichGebert/ponytail) (MIT). It doesn't install or download anything from that project.
-
 ## Changing the kit
 Rules live in shared files. The parts specific to one tool are `.agents/hooks/lib/harness.mjs`, `scripts/lib/link-skills.mjs` and these configs: `.agents/hooks.json` (Antigravity), `.claude/settings.json` (Claude Code) and `.codex/` (Codex).
 
-**Template repo rule:** This repository is a starter template. Keep `docs/wiki/` (including `decisions/_template.md`), `docs/raw/`, and `AGENTS.md` free of kit-specific ADRs, interview archives, project rules, or wiki entries. Record kit design changes in commits and pull requests instead.
+**Template repo rule:** This repository is a starter template. Keep `docs/wiki/`, `docs/raw/`, and `AGENTS.md` free of kit-specific ADRs, interview archives, project rules, or wiki entries. Record kit design changes in commits and pull requests instead.
 
 After a change, run the tests. While working, run only the file you need, such as `guard.test.mjs`:
 ```bash

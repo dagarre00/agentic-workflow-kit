@@ -76,6 +76,11 @@ describe("agent guard", () => {
     "echo A=1 >> .env", "printf 'A=1\\n' > .env", "echo A=1 | tee .env", "Set-Content .env A=1", "Out-File -FilePath .env",
     'Out-File -InputObject "A=1" .env', "Tee-Object -Variable x .env",
     "sed -n '1p' .env", "sed -E 's/a/b/' .env", "awk '{print}' .env", "source .env", ". .env",
+    'echo "$(cat .env)"', 'echo "`cat .env`"', 'X="$(cat .env)" npm start', 'echo "a $(echo "b $(cat .env)") c"', 'echo "${X:-$(cat .env)}"', 'echo "$(<.env)"',
+    'echo "$(echo ")"; git push origin main)"', "cat <<E\n$(cat .env)\nE", "cat <<E\n`cat .env`\nE", 'echo "$(git checkout main)" && git commit -m x',
+    "rg KEY -g .env", "rg KEY --glob='.env*'", "rg KEY -g '**/*.env*'", "rg KEY --glob '.env{,.local}'", "grep -r --include=.env KEY .", "grep -r --include '*.key' KEY .",
+    "git branch -f main HEAD", "git branch --force main", "git branch -M main", "git branch -M feat/x main", "git branch -m -f main", "git branch -C main",
+    "git checkout -B main", "git checkout -qB main origin/feat/x", "git switch -C main", "git switch --force-create=main feat/x",
     `echo ${TOKEN}`, `echo ${DB_URI}`, `echo ${WHSEC}`, `echo ${NPM_TOK}`, `echo ${HF_TOK}`,
     `echo ${GL_TOK}`, `echo ${OR_TOK}`, `echo ${SB_PAT}`, `echo ${SB_SEC}`, `echo ${GROQ_TOK}`, `echo ${XAI_TOK}`,
     `echo ${GOOG_OAUTH}`, `echo ${GOOG_CS}`, `echo ${SG_TOK}`, `echo ${TG_TOK}`, `echo ${SLACK_APP}`, `echo ${SLACK_HOOK}`,
@@ -85,6 +90,13 @@ describe("agent guard", () => {
   ];
   const ALLOWED_ON_BRANCH = [
     "git status", "git commit -m 'never run git push origin main'", "git commit -mfinal", "git commit -uno", "git commit -m -n",
+    'git commit -m "docs: \\`git push origin main\\` and \\$(cat .env)"', "git commit -m \"$(cat <<'E'\nnever `git push origin main`, or \"$(cat .env)\"\nE\n)\"",
+    "echo '$(cat .env)'", "cat <<'E'\n$(cat .env)\nE", "cat <<E\n\\$(cat .env)\nE", 'cd "$(git rev-parse --show-toplevel)" && git status', 'echo "$((1 + 2)) $(date)"', 'echo "$(unclosed"',
+    'Write-Host "a`tb`n"', `X="$(cd ${onMain} && pwd)"; git commit -m x`,
+    "rg foo -g '!{.env,.env.local}'", "rg foo -g '!**/{dist,.env}/**'", "rg --files --hidden -g '**/.env*'", "rg foo -g '*.env.ts'", "grep -r --include='*.env.d.ts' foo .",
+    "gh pr create --body \"$(cat <<'PR-BODY'\nnever `git push origin main`\ngit push origin main\nPR-BODY\n)\"", "cat <<\\EOF\n$(cat .env)\nEOF",
+    "rg KEY -g '.env.example'", "rg KEY --glob '!.env*'", "grep -r --include='*.ts' KEY .",
+    "git branch -f feat/y main", "git branch -M feat/z", "git branch -m main-copy", "git branch feat/y main", "git fetch origin main:main", "git checkout -B feat/y origin/main", "git switch -C feat/y",
     "git push -u origin HEAD", "git push -u origin HEAD 2>&1", "git push --force-with-lease", "git push origin feat/main",
     "git push --repo=origin feat/x", "git checkout main package.json && git commit -m x", "git checkout main -- package.json && git commit -m x",
     "git clean -nd", "git restore --staged .",
@@ -180,6 +192,12 @@ describe("agent guard", () => {
     assert.notEqual(badPush.status, 0, "pre-push must block default branch develop");
     const okPush = run("git", ["-c", `core.hooksPath=${hooksPath}`, "push", "-q", "origin", "HEAD:refs/heads/feat/ok"], dir);
     assert.equal(okPush.status, 0, okPush.stderr);
+  });
+
+  test("a branch may be renamed to main while there is no main", () => {
+    const dir = repo("feat/first");
+    git(dir, "branch", "-D", "main");
+    assert.equal(ask(HARNESSES.antigravity.shell("git branch -M main", dir)), "allow");
   });
 
   test("a new repository's first commit may go on main", () => {

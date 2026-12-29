@@ -6,8 +6,6 @@ sources: []
 
 # `ADR-0001`: `<Short Decision Title>`
 
-> Starter template. Copy to `ADR-NNNN-<slug>.md` when recording a real project decision (and register it in `docs/wiki/index.md`). Keep this folder blank while this repo is the `agentic-workflow-kit` template.
-
 - **Date:** `YYYY-MM-DD`
 - **Status:** `Draft | Active | Superseded by ADR-NNNN`
 

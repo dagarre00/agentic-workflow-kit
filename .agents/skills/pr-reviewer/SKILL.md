@@ -16,7 +16,7 @@ Run this in a fresh subagent if your tool has them, otherwise in a new conversat
 
 ## Look for
 1. **Bugs:** edge cases, race conditions, partial failures, broken callers, and missing, blank or null data that silently skips a check.
-2. **Security:** missing permission checks, injection, path traversal, unvalidated input, leaked secrets, private data sent to outside services, and defaults that allow when they should refuse.
+2. **Security:** missing permission checks, injection, path traversal, unvalidated input, leaked secrets, new `secret-guard: allow` comments (each turns off the secret check for its line), private data sent to outside services, and defaults that allow when they should refuse.
 3. **Load:** unbounded queries or loops, N+1 calls, missing timeouts or pagination.
 4. **Tests:** new logic that can break has a test that would fail if it were wrong. Tests of their own mocks don't count.
 5. **Extra code:** unrequested options or abstractions, duplicated helpers, unneeded dependencies.

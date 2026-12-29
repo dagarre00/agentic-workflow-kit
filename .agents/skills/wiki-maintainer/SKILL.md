@@ -15,25 +15,26 @@ license: MIT
 
 | Fact | Page |
 | :--- | :--- |
-| Who uses it | `personas/<name>.md`, from `_template.md` |
-| What they need | `user-stories/US-NNN-<slug>.md`, from `_template.md` |
+| Who uses it | `personas/<name>.md` |
+| What they need | `user-stories/US-NNN-<slug>.md` |
 | What it must do | `functional-requirements.md` |
 | Security, speed, accessibility | `non-functional-requirements.md` |
 | Modules, data, APIs | `architecture/overview.md` |
-| A choice between real options | `decisions/ADR-NNNN-<slug>.md`, from `_template.md` |
+| A choice between real options | `decisions/ADR-NNNN-<slug>.md` |
 | Screens and components | `design-system.md` |
 | Services, secret names, deploy steps | `deployment/inventory.md` |
 | Work to do later | `todo.md` |
 | Project terms | `glossary.md` |
 
-4. Add the source to `sources:` on every page you changed, for example `sources: ["raw/specs/brief.md"]`. A folder also works.
-5. If it contradicts the wiki, show the user both versions and ask. Don't pick one silently.
-6. Link new pages from `index.md`, then lint again.
+4. If the page doesn't exist yet, copy its template from `resources/` in this skill to the same path in `docs/wiki/`. A `_template.md` gets the page's own name. Remove the placeholders, and link the page from `index.md`.
+5. Add the source to `sources:` on every page you changed, for example `sources: ["raw/specs/brief.md"]`. A folder also works.
+6. If it contradicts the wiki, show the user both versions and ask. Don't pick one silently.
+7. Lint again.
 
-If nothing in a source is worth keeping, tell the user instead of writing filler.
+Create a page only when you have something to put in it. If nothing in a source is worth keeping, tell the user instead of writing filler.
 
 ## Update
-In the same pull request as the code, change the pages it made wrong. Git history is the log, and planned work goes in `todo.md`.
+In the same pull request as the code, change the pages it made wrong. Create a missing page as in step 4. Git history is the log, and planned work goes in `todo.md`.
 
 ## Lint
 `node scripts/wiki-lint.mjs` finds broken links and sources, pages missing from the index, bad frontmatter, secrets and sources not ingested yet. It can't tell whether a page is true. If asked for a full check, also look for pages that contradict each other or the code.

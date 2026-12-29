@@ -10,4 +10,4 @@ sources: []
 - **Technical Comfort:** `<Non-technical | Power user | Developer | Admin>`
 - **Access & Permissions:** `<Allowed actions & trust boundary>`
 - **Top Frustrations:** `<Pain points this product solves>`
-- **Linked User Stories:** `[US-001](../user-stories/_template.md)`
+- **Linked User Stories:** `[US-001](../user-stories/US-001-<slug>.md)`

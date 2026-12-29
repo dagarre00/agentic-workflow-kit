@@ -30,6 +30,7 @@ describe("setup and doctor", () => {
     "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
     "guard broken": (d) => write(d, ".agents/hooks/lib/commands.mjs", "syntax error"),
     "secret patterns emptied": (d) => edit(d, ".agents/hooks/lib/secrets.mjs", (s) => s.replace(/const SECRET_PATTERNS = \[[\s\S]*?\n\];/, "const SECRET_PATTERNS = [];")),
+    "a broken link in the wiki": (d) => fs.appendFileSync(path.join(d, "docs/wiki/todo.md"), "[gone](./gone.md)\n"),
     "skill link removed": (d) => remove(d, ".claude/skills"),
   };
 
@@ -78,7 +79,7 @@ describe("setup and doctor", () => {
   test("linkSkills replaces a broken symlink inside an existing .claude/skills directory", { skip: isWin && "symlink needs dev mode" }, () => {
     const dir = installed();
     fs.mkdirSync(path.join(dir, ".claude/skills"), { recursive: true });
-    fs.symlinkSync("/nonexistent/broken-target", path.join(dir, ".claude/skills/ponytail-coder"));
+    fs.symlinkSync("/nonexistent/broken-target", path.join(dir, ".claude/skills/git-autopilot"));
     const setup = inProject(dir, "init-workflow.mjs");
     assert.equal(setup.status, 0, setup.stdout + setup.stderr);
   });
