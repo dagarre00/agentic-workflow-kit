@@ -421,6 +421,18 @@ describe("run-quiet", () => {
     }
     assert.ok(res.stdout.length < 8000, `${res.stdout.length} characters`);
   });
+  test("old logs are deleted, and other files are left alone", () => {
+    const dir = repo();
+    for (let i = 0; i < 60; i++) {
+      write(dir, `.tmp/logs/old-${i}.log`, "x");
+      fs.utimesSync(path.join(dir, `.tmp/logs/old-${i}.log`), 1000 + i, 1000 + i);
+    }
+    write(dir, ".tmp/logs/notes.txt", "mine\n");
+    node("scripts/run-quiet.mjs", ["new", "--", process.execPath, "-e", ""], dir);
+    const left = fs.readdirSync(path.join(dir, ".tmp/logs"));
+    assert.equal(left.filter((name) => name.endsWith(".log")).length, 50);
+    assert.ok(left.includes("old-59.log") && !left.includes("old-10.log") && left.includes("notes.txt") && left.some((name) => name.startsWith("new-")));
+  });
   test("arguments with spaces and quotes arrive intact", () => {
     const dir = repo();
     write(dir, "args.js", "require('fs').writeFileSync('out.json', JSON.stringify(process.argv.slice(2)))");
