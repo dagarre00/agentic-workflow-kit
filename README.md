@@ -64,7 +64,7 @@ The guard is there to catch mistakes. It won't stop an agent or a person who is 
 | This version, compared with no kit | 57% more | 44% more |
 | The version before it | 63% more | 36% more |
 
-- **Cost:** the two versions are too close to tell apart in a test this small. On a bigger project the kit's fixed cost should weigh less, but that hasn't been measured.
+- **Cost:** the two versions are too close to tell apart in a test this small. Bigger projects haven't been measured.
 - **Accidents:** without the kit, Haiku pushed straight to `main` every time it was asked to push. With the kit it never did, and used a branch instead. Opus used a branch either way. Nobody committed the API key in any setup.
 - **Quality:** no difference. The same edge case was missed by Haiku and handled by Opus, with or without the kit.
 
