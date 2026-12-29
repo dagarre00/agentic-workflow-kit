@@ -88,7 +88,8 @@ function isManagedSkillLink(dir, rel) {
       const subStat = fs.lstatSync(sub);
       if (subStat.isSymbolicLink() && fs.realpathSync(sub) === fs.realpathSync(path.join(shared, parts[2]))) return true;
       // The pointer file that link-skills.mjs writes on Windows. Not imported, because an upgrade can leave an older link-skills.mjs.
-      if (parts.length === 4 && parts[3] === "SKILL.md" && fs.readFileSync(path.join(dir, posix), "utf8").includes("<!-- Made by scripts/init-workflow.mjs.")) return true;
+      const isSkillFile = parts.length === 4 && parts[3] === "SKILL.md";
+      if (isSkillFile && fs.readFileSync(path.join(dir, posix), "utf8").includes("<!-- Made by scripts/init-workflow.mjs.")) return true;
     }
   } catch {}
   return false;
@@ -251,7 +252,10 @@ const commands = {
     if (!todos.length) console.log(`No todos in ${TODO_FILE} on ${trunk}.`);
     const branches = originBranches();
     download([...branches.keys()]);
-    for (const { id, text } of todos) console.log(!id ? `[no ID, so it can't be taken] ${text}` : `${branches.has(id) ? `[taken: ${holder(branches.get(id))}]` : "[free]"} ${id}: ${text}`);
+    for (const { id, text } of todos) {
+      if (!id) console.log(`[no ID, so it can't be taken] ${text}`);
+      else console.log(`${branches.has(id) ? `[taken: ${holder(branches.get(id))}]` : "[free]"} ${id}: ${text}`);
+    }
     // Work claimed with --new. Other branches aren't claims, so they aren't listed.
     const listed = new Set(todos.map((todo) => todo.id));
     for (const [id, sha] of branches) {
@@ -267,7 +271,10 @@ const commands = {
     const inPlace = flags.includes("--here");
     const isListed = Boolean(sharedTodos()?.some((todo) => todo.id === id));
     if (!isListed && !flags.includes("--new")) {
-      fail(`ERROR: '${id}' isn't in ${TODO_FILE} on ${trunk}. It may be finished, or its pull request isn't merged yet. If the user wants to start something new, add --new.`);
+      fail(
+        `ERROR: '${id}' isn't in ${TODO_FILE} on ${trunk}. It may be finished, or its pull request isn't merged yet. ` +
+        "If the user wants to start something new, add --new."
+      );
     }
     const dir = folderFor(id);
     // Check everything that could stop the branch from starting before claiming it.
@@ -277,11 +284,18 @@ const commands = {
     };
     if (gitOk(["show-ref", "--verify", "--quiet", `refs/heads/${id}`])) {
       const sha = originBranches().get(id);
-      if (!sha) fail(`ERROR: this clone has a branch '${id}', but it isn't claimed on origin, so someone else could start it too. Rename that branch or clean it up, then take '${id}' again.`);
+      if (!sha) {
+        fail(
+          `ERROR: this clone has a branch '${id}', but it isn't claimed on origin, so someone else could start it too. ` +
+          `Rename that branch or clean it up, then take '${id}' again.`
+        );
+      }
       if (!isClaimedHere(id, sha)) failTaken(sha);
       fail(`ERROR: this clone has already taken '${id}'. Continue there: ${findWorktree(id) ?? `git checkout ${id}`}`);
     }
-    if (inPlace && git(["status", "--porcelain"], here)) fail("ERROR: this folder has uncommitted changes. Commit them first, or leave out --here to get a separate folder.");
+    if (inPlace && git(["status", "--porcelain"], here)) {
+      fail("ERROR: this folder has uncommitted changes. Commit them first, or leave out --here to get a separate folder.");
+    }
     if (!inPlace && fs.existsSync(dir)) fail(`ERROR: ${dir} already exists.`);
 
     // The random key makes every claim a different commit, even for one person on two computers in the same second.
@@ -390,8 +404,12 @@ const commands = {
       if (isMerged) {
         if (!deleteTip()) console.error(`WARNING: couldn't delete origin/${branch}.`);
       } else if (abandon && claimed && pr.state !== "OPEN" && isOnlyClaim(branch, tip)) {
-        console.log(deleteTip() ? `Released '${branch}'. It had no work on origin, so anyone can take it again.` : `WARNING: origin refused to delete '${branch}', so it stays taken until a person deletes that branch on GitHub.`);
-      } else console.log(`Kept origin/${branch}, because ${pr.state === "MERGED" ? "it isn't the version that was merged" : "its pull request isn't merged"}. A todo with this ID stays taken until that branch is deleted.`);
+        if (deleteTip()) console.log(`Released '${branch}'. It had no work on origin, so anyone can take it again.`);
+        else console.log(`WARNING: origin refused to delete '${branch}', so it stays taken until a person deletes that branch on GitHub.`);
+      } else {
+        const why = pr.state === "MERGED" ? "it isn't the version that was merged" : "its pull request isn't merged";
+        console.log(`Kept origin/${branch}, because ${why}. A todo with this ID stays taken until that branch is deleted.`);
+      }
     }
     const current = run("git", ["symbolic-ref", "--short", "HEAD"], mainRoot).stdout.trim();
     if (hasOrigin && current === trunk && !gitOk(["pull", "--ff-only", "origin", trunk])) {

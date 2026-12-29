@@ -26,6 +26,7 @@ describe("setup and doctor", () => {
     "Antigravity hooks turned off": (d) => edit(d, ".agents/hooks.json", (s) => s.replaceAll("true", "false")),
     "Antigravity active read_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|read_file", "")),
     "Antigravity legacy view_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|view_file", "")),
+    "Antigravity grep_search not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|grep_search", "")),
     "Claude Code hooks removed": (d) => write(d, ".claude/settings.json", "{}"),
     "Claude Code Grep not matched": (d) => edit(d, ".claude/settings.json", (s) => s.replace("|Grep", "")),
     "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
@@ -47,6 +48,15 @@ describe("setup and doctor", () => {
       BREAKS[name]?.(copy);
       return { name, copy };
     });
+    const ci = ".github/workflows/ci-guardrails.yml";
+    assert.match(setup.stdout, /\[WARN\] CI doesn't run this project's tests/);
+    const tested = `${dir}-tested`;
+    fs.cpSync(dir, tested, { recursive: true, verbatimSymlinks: true });
+    edit(tested, ci, (s) => s.replace(/echo "::warning title=CI .*"/, "npm test"));
+    const ready = inProject(tested, "doctor.mjs");
+    assert.equal(ready.status, 0, ready.stdout);
+    assert.doesNotMatch(ready.stdout, /WARN/, "the warning goes once the step runs something else");
+
     const results = await Promise.all(copies.map(async ({ name, copy }) => [name, await doctor(copy)]));
     const expected = copies.map(({ name }) => [name, name === "untouched" ? 0 : 1]);
     assert.deepEqual(results, expected);
@@ -207,6 +217,16 @@ describe("GitHub protection", () => {
     assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches-ignore:\n    - develop\n", "develop"), false, "0-indent branches-ignore must reject");
     assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches-ignore: [develop]\n", "develop"), false);
     assert.equal(ciCoversBranch("on:\n  - push\n  - pull_request\n", "develop"), true);
+    assert.equal(ciCoversBranch("on:\n  pull_request: { branches: [dev, main] }\n", "main"), true, "inline map");
+    assert.equal(ciCoversBranch("on:\n  pull_request: { branches: [dev] }\n", "main"), false, "inline map for another branch");
+    assert.equal(ciCoversBranch("on:\n  pull_request: { branches-ignore: [main] }\n", "main"), false);
+    assert.equal(ciCoversBranch("on:\n  pull_request: { types: [opened] }\n", "main"), false, "new commits would get no checks");
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    types: [opened, synchronize, reopened, labeled]\n", "main"), true);
+    assert.equal(ciCoversBranch("on:\n  pull_request: { paths: ['src/**'] }\n", "main"), false);
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    paths-ignore: ['docs/**']\n", "main"), false);
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches: main\n", "main"), true, "a single branch without a list");
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    paths: ['src/**']\n", "main"), false, "other pull requests would wait forever");
+    assert.equal(ciCoversBranch("on:\n  pull_request: {}\n", "main"), true);
     assert.equal(ciCoversBranch('on: "pull_request"\n', "develop"), true);
     assert.equal(ciCoversBranch("on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        description: x\n", "main"), false, "nested input must not match on.pull_request");
   });
@@ -270,7 +290,7 @@ describe("GitHub protection", () => {
     const sent4 = path.join(temp, "sent-4.json");
     const locked = node("scripts/protect-main.mjs", [], narrowRepo, { env: { ...fakeGh(), DEFAULT_BRANCH: "develop", SENT: sent4, EXISTING: "404", LIVE: JSON.stringify(live) } });
     assert.equal(locked.status, 1);
-    assert.match(locked.stderr, /does not run on pull requests to 'develop'/);
+    assert.match(locked.stderr, /does not run on every pull request to 'develop'/);
     assert.ok(!fs.existsSync(sent4), "must not call PUT when CI does not cover default branch");
   });
 });

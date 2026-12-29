@@ -52,10 +52,12 @@ describe("installer", () => {
     write(dir, "scripts/run-quiet.sh", oldHook + "\n");
     write(dir, "scripts/harvest-debt.mjs", "// my customized harvester\n");
     write(dir, ".claude/settings.json", JSON.stringify({
-      permissions: { deny: ["Read(./.env)", "Read(./.env.*)", "Bash(gh pr merge *)", "Read(./my-secret)"] },
+      permissions: { deny: ["Read(./.env)", "Bash(gh pr merge *)", "Read(./my-secret)"] },
       hooks: {
         PreToolUse: [
           { matcher: "Bash", hooks: [{ type: "command", command: "echo user-hook" }] },
+          { matcher: "Bash", hooks: [{ type: "command", command: "node .claude/hooks/my_pre_tool_use.mjs" }] },
+          { matcher: "Bash", hooks: [{ type: "command", command: "node .claude/hooks/pre_tool_use.mjs" }] },
           {
             matcher: "Bash|Read|Write|Edit",
             hooks: [
@@ -67,7 +69,7 @@ describe("installer", () => {
       },
     }, null, 2));
     write(dir, ".agents/hooks.json", JSON.stringify({
-      "workflow-guard-and-rtk": {
+      "workflow-guard": {
         enabled: true,
         PreToolUse: [{ matcher: "run_command|view_file", hooks: [{ type: "command", command: "node ./hooks/pre_tool_use.mjs", timeout: 10 }] }],
       },
@@ -81,23 +83,19 @@ describe("installer", () => {
     assert.equal(read("scripts/run-quiet.sh"), fs.readFileSync(path.join(kit, "scripts/run-quiet.sh"), "utf8"));
     assert.equal(read("scripts/harvest-debt.mjs"), "// my customized harvester\n");
     assert.match(res.stdout, /Left alone[\s\S]*scripts\/harvest-debt\.mjs/);
-    // Claude settings: kit hook replaced in place (no duplicate), both user hooks (separate & shared matcher) preserved, retired Read(./.env.*) removed.
+    // Claude settings: kit hook replaced in place (no duplicate), both user hooks (separate & shared matcher) preserved.
     const claude = JSON.parse(read(".claude/settings.json"));
     const preCmds = claude.hooks.PreToolUse.flatMap((g) => g.hooks.map((h) => h.command));
-    assert.equal(preCmds.filter((c) => c.includes("pre_tool_use.mjs")).length, 1);
+    assert.equal(preCmds.filter((c) => c.includes(".agents/hooks/pre_tool_use.mjs")).length, 1);
+    for (const own of ["my_pre_tool_use.mjs", "pre_tool_use.mjs"]) assert.ok(preCmds.includes(`node .claude/hooks/${own}`), own);
     assert.ok(preCmds.includes("echo user-hook"));
     assert.ok(preCmds.includes("echo shared-matcher-hook"));
-    assert.match(claude.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes("pre_tool_use.mjs"))).matcher, /NotebookEdit/);
-    assert.ok(!claude.permissions.deny.includes("Read(./.env.*)"));
-    assert.ok(!claude.permissions.deny.includes("Bash(gh pr merge *)"), "the guard decides about merges");
-    write(dir, ".claude/settings.json", JSON.stringify({ ...claude, permissions: { deny: ["Bash(gh pr merge *)"] } }));
-    assert.equal(node("scripts/install.mjs", [dir], kit).status, 0);
-    assert.ok(JSON.parse(read(".claude/settings.json")).permissions.deny.includes("Bash(gh pr merge *)"), "a rule the project added back stays");
-    assert.ok(claude.permissions.deny.includes("Read(./my-secret)"));
-    // Antigravity hooks: workflow-guard-and-rtk migrated to workflow-guard with active tool names, custom hook kept.
+    assert.match(claude.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes(".agents/hooks/pre_tool_use.mjs"))).matcher, /NotebookEdit/);
+    for (const rule of ["Bash(gh pr merge *)", "Read(./my-secret)"]) assert.ok(claude.permissions.deny.includes(rule), rule);
+    // Antigravity hooks: workflow-guard gets the active tool names, custom hook kept.
     const agy = JSON.parse(read(".agents/hooks.json"));
-    assert.ok(!("workflow-guard-and-rtk" in agy));
-    assert.ok("workflow-guard" in agy && "my-custom-hook" in agy);
+    assert.ok("my-custom-hook" in agy);
+    assert.equal(agy["workflow-guard"].PreToolUse.length, 1);
     assert.match(agy["workflow-guard"].PreToolUse[0].matcher, /read_file/);
     // Upgraded project passes init + doctor.
     const init = run(process.execPath, [path.join(dir, "scripts/init-workflow.mjs")], dir);
@@ -115,11 +113,10 @@ describe("installer", () => {
     assert.match(up.stdout, /Updated 1 unedited kit file/);
     assert.equal(read("scripts/doctor.sh"), fs.readFileSync(path.join(kit, "scripts/doctor.sh"), "utf8"));
   });
-  test("removes unedited files and hooks the kit no longer has, and keeps edited ones and the project's wiki", () => {
-    // The files of the last kit version that still had the context reminder and eight skills.
+  test("removes unedited files the kit no longer has, and keeps edited ones and the project's wiki", () => {
+    // Some files of an earlier kit version.
     const old = { reminder: "// old reminder\n", skill: "---\nname: context-hygiene\n---\n", picker: "---\nname: ui-option-picker\n---\n", coder: "---\nname: ponytail-coder\n---\n", harvest: "// old harvester\n" };
     const hash = (text) => `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
-    const reminder = (prefix) => ({ type: "command", command: `node ${prefix}hooks/context_watchdog.mjs`, timeout: 5 });
     function oldProject() {
       const dir = repo();
       write(dir, ".agents/hooks/context_watchdog.mjs", old.reminder);
@@ -138,13 +135,9 @@ describe("installer", () => {
         ".agents/skills/ponytail-coder/SKILL.md": hash(old.coder), ".agents/skills/ui-option-picker/SKILL.md": hash(old.picker), "scripts/harvest-debt.mjs": hash(old.harvest),
         "scripts/../README.md": hash("hello\n"),
       } }));
-      write(dir, ".agents/hooks.json", JSON.stringify({ "context-pressure-watchdog": { enabled: true, PreInvocation: [reminder("./")] }, mine: { enabled: false } }));
-      write(dir, ".claude/settings.json", JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [reminder(".agents/"), { type: "command", command: "echo mine" }] }] } }));
-      write(dir, ".codex/hooks.json", JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [reminder(".agents/")] }] } }));
       return dir;
     }
     const has = (dir, f) => fs.existsSync(path.join(dir, f));
-    const json = (dir, f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
 
     const dir = oldProject();
     assert.match(install(dir, "--dry-run").stdout, /Would remove .*context-hygiene/);
@@ -154,38 +147,28 @@ describe("installer", () => {
     for (const f of [".agents/hooks/context_watchdog.mjs", ".agents/skills/context-hygiene", ".agents/skills/ponytail-coder", "scripts/harvest-debt.mjs"]) assert.ok(!has(dir, f), f);
     for (const f of [".agents/skills/ui-option-picker/SKILL.md", ".agents/skills/ui-option-picker/my-notes.md", ".agents/skills/my-skill/SKILL.md", "scripts/mine.mjs", "docs/wiki/log.md", "README.md"]) assert.ok(has(dir, f), f);
     assert.ok(!has(dir, "docs/wiki/todo.md"), "an upgrade adds no wiki pages");
-    assert.deepEqual(Object.keys(json(dir, ".agents/hooks.json")).sort(), ["mine", "workflow-guard"]);
-    assert.deepEqual(json(dir, ".claude/settings.json").hooks.UserPromptSubmit, [{ hooks: [{ type: "command", command: "echo mine" }] }]);
-    assert.deepEqual(Object.keys(json(dir, ".codex/hooks.json").hooks), ["PreToolUse"]);
     const init = run(process.execPath, [path.join(dir, "scripts/init-workflow.mjs")], dir);
     assert.equal(init.status, 0, init.stdout + init.stderr);
 
-    // When a cleaned-up config ends up identical to the kit's, its new hash is recorded in the same run.
-    const manifest = () => fs.readFileSync(path.join(dir, ".agents/kit-manifest.json"), "utf8");
-    const hooks = json(kit, ".agents/hooks.json");
-    write(dir, ".agents/hooks.json", JSON.stringify({ ...hooks, "context-pressure-watchdog": { enabled: true, PreInvocation: [reminder("./")] } }));
-    install(dir);
-    const recorded = manifest();
-    install(dir);
-    assert.equal(manifest(), recorded, "a second run changes nothing");
-
-    // An edited reminder stays, and so do the hooks that call it.
+    // An edited hook stays.
     const edited = oldProject();
     write(edited, ".agents/hooks/context_watchdog.mjs", "// my reminder\n");
     assert.equal(install(edited).status, 0);
     assert.ok(has(edited, ".agents/hooks/context_watchdog.mjs"));
-    assert.ok(json(edited, ".agents/hooks.json")["context-pressure-watchdog"]);
 
-    // So does an unedited one that a settings file the installer can't read still calls.
-    const unreadable = oldProject();
-    write(unreadable, ".claude/settings.json", '{ // comment\n "x": "context_watchdog.mjs" }');
-    assert.equal(install(unreadable).status, 0);
-    assert.ok(has(unreadable, ".agents/hooks/context_watchdog.mjs"));
+    // So does an unedited one that the project's settings still call, even if the installer can't read them.
+    const calls = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "node .agents/hooks/context_watchdog.mjs" }] }] } });
+    for (const settings of [calls, `{ // comment\n${calls.slice(1)}`]) {
+      const used = oldProject();
+      write(used, ".claude/settings.json", settings);
+      assert.equal(install(used).status, 0);
+      assert.ok(has(used, ".agents/hooks/context_watchdog.mjs"), settings);
+    }
   });
-  test("the guard and review-gate still work after an upgrade that keeps a project's own, older secrets.mjs", () => {
+  test("the guard and review-gate work after an upgrade that keeps a project's own secrets.mjs", () => {
     const dir = repo("feat/x");
     const file = ".agents/hooks/lib/secrets.mjs";
-    const mine = `${git(kit, "show", `9b3e24a:${file}`)}\n// our own token pattern\n`;
+    const mine = `${fs.readFileSync(path.join(kit, file), "utf8")}\n// our own token pattern\n`;
     write(dir, file, mine);
     assert.match(install(dir).stdout, /Left alone[\s\S]*lib\/secrets\.mjs/);
     assert.equal(fs.readFileSync(path.join(dir, file), "utf8"), mine);

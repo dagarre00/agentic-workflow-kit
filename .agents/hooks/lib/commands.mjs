@@ -1,15 +1,18 @@
 /** Shell-command rules for the guard. Works on bash, PowerShell and cmd syntax. */
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { isSecretGlob } from "./globs.mjs";
-// An upgrade keeps a project's own version of secrets.mjs, so import only what older versions export too.
-import { findSecret, isEnvTemplate, isSecretFile } from "./secrets.mjs";
+import { isBlockedSecretFile, isSecretGlob } from "./secret-files.mjs";
+import { findSecret, isEnvTemplate } from "./secrets.mjs";
 
 const SECRET_NAMES_HINT = "Use the names in .env.example, or in docs/wiki/deployment/inventory.md if the project has one.";
 
 const PREFIX_WORDS = new Set(["sudo", "command", "exec", "nohup", "time", "if", "then", "else", "elif", "while", "do", "!", "{"]);
-const FILE_READERS = new Set(["cat", "type", "get-content", "gc", "less", "more", "head", "tail", "bat"]);
+const FILE_READERS = new Set([
+  "cat", "type", "get-content", "gc", "less", "more", "head", "tail", "bat",
+  "nl", "tac", "sort", "cut", "strings", "base64", "xxd", "od",
+]);
 const COPY_CMDS = new Set(["cp", "copy", "copy-item"]);
 const SEARCHERS = new Set(["grep", "rg", "findstr", "select-string"]);
 const AWK_CMDS = new Set(["awk", "gawk", "mawk", "nawk"]);
@@ -55,22 +58,42 @@ function substitutionAt(text, i) {
   return null;
 }
 
+/** bash: `<<EOF`, its body and the closing `EOF`. */
+const HERE_DOC_RE =
+  /(?<!<)<<(?!<)-?[ \t]*(?:(['"])([\w-]+)\1|(\\?)([\w-]+))([^\n]*)\n((?:[\s\S]*?\n)??)[ \t]*\2\4(?=\r?\n|$)/g;
+/** PowerShell: `@'` or `@"` at the end of a line, the body, and the closing `'@` or `"@` at the start of one. */
+const HERE_STRING_RE = /@(['"])[ \t]*\r?\n((?:[\s\S]*?\n)??)\1@/g;
+
+/** The commands that a shell runs inside a text body: `$(...)`, and backticks except in PowerShell, where they escape. */
+function substitutionsIn(body, escape) {
+  const found = [];
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === escape) i++;
+    else if (body[i] !== "`" || escape !== "`") {
+      const sub = substitutionAt(body, i);
+      if (sub?.inner) found.push({ inner: sub.inner });
+      if (sub) i = sub.end;
+    }
+  }
+  return found;
+}
+
 /**
  * Splits a command line into commands ({ words, redirects }). Quoted text stays in one word; redirects are separated.
  * A command inside double quotes, such as "$(cat x)", comes out as { inner } with its own source.
  */
 export function parse(source) {
   const commands = [];
-  // A here-document's body is data, not commands. Unless its delimiter is quoted, the shell still runs substitutions in it.
-  const text = source.replace(/(?<!<)<<(?!<)-?[ \t]*(?:(['"])([\w-]+)\1|(\\?)([\w-]+))([^\n]*)\n((?:[\s\S]*?\n)??)[ \t]*\2\4(?=\r?\n|$)/g, (_, quote, _1, escape, _2, rest, body) => {
-    const quoted = quote || escape;
-    for (let i = 0; !quoted && i < body.length; i++) {
-      const found = body[i] === "\\" ? { end: i + 1 } : substitutionAt(body, i);
-      if (found?.inner) commands.push({ inner: found.inner });
-      if (found) i = found.end;
-    }
-    return rest;
-  });
+  // The body of a here-document or here-string is data, not commands. Unless it is quoted, the shell still runs substitutions in it.
+  const text = source
+    .replace(HERE_DOC_RE, (_, quote, _1, escape, _2, rest, body) => {
+      if (!quote && !escape) commands.push(...substitutionsIn(body, "\\"));
+      return rest;
+    })
+    .replace(HERE_STRING_RE, (_, quote, body) => {
+      if (quote === '"') commands.push(...substitutionsIn(body, "`"));
+      return "here-string";
+    });
   let words = [];
   let redirects = [];
   let word = null;
@@ -197,15 +220,6 @@ function protectedBranches(dir, state) {
   if (remoteHead) set.add(remoteHead.replace(/^origin\//, ""));
   state.protected.set(dir, set);
   return set;
-}
-
-function isBlockedSecretFile(file, dir) {
-  if (isSecretFile(file)) return true;
-  const base = String(file || "").replace(/\\/g, "/").split("/").filter(Boolean).pop()?.toLowerCase();
-  if (base === ".npmrc") {
-    return spawnSync("git", ["check-ignore", "-q", "--", file], { cwd: dir, timeout: 2000, windowsHide: true }).status === 0;
-  }
-  return false;
 }
 
 const programName = (word) => word.replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();
@@ -475,6 +489,11 @@ function checkGit(words, state) {
       return args[0] === "remove" && hasFlag(args, "f", ["--force"])
         ? "Git guard: this can delete unsaved work. `node scripts/worktree.mjs cleanup <branch>` checks first."
         : null;
+    case "show":
+    case "cat-file":
+      return args.some((a) => a.includes(":") && isBlockedSecretFile(a.slice(a.indexOf(":") + 1), dir))
+        ? `Secret guard: refusing to read a secret file. ${SECRET_NAMES_HINT}`
+        : null;
     case "add":
       return getPositionals(args).some((f) => isBlockedSecretFile(f, dir)) ? "Secret guard: refusing to stage a secret file." : null;
     default:
@@ -485,20 +504,59 @@ function checkGit(words, state) {
 const DANGEROUS_DELETE_RE =
   /^(\/|~|\$HOME|\$\{HOME\}|\$env:(?:userprofile|home|homedrive)|%(?:userprofile|home|systemdrive|homedrive)%|[A-Za-z]:)$/i;
 
-function checkDelete(program, args) {
+const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const contains = (outer, inner) => {
+  const rel = path.relative(outer, inner);
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+
+/** The project folders that a delete must not reach: the one the tool runs in, its main checkout, and the one the command moved to. */
+function projectRoots({ dir, start }) {
+  const roots = [...new Set([dir, start])].flatMap((from) => {
+    const [top, common] = git(["rev-parse", "--show-toplevel", "--git-common-dir"], from)?.split(/\r?\n/) ?? [];
+    if (!top) return [];
+    const gitDir = path.resolve(from, common);
+    return path.basename(gitDir) === ".git" ? [top, path.dirname(gitDir)] : [top];
+  });
+  return [...new Set(roots.map(realPath))];
+}
+
+/** What would be lost if `target`, or everything in it, is deleted recursively. */
+function deletedWork(target, dir, roots) {
+  // `*` and `src/*` empty the folder they are in.
+  const named = target.replace(/(^|\/)\*+$/, "$1").replace(/^(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE)(?=\/|$)/i, () => os.homedir());
+  const full = realPath(resolveDir(dir, named || "."));
+  if (contains(full, realPath(os.homedir()))) return "a home folder";
+  if (roots.some((root) => contains(full, root))) return "the whole project, with any work that isn't pushed";
+  if (/[\\/]\.worktrees(?:[\\/][^\\/]+)?$/.test(full)) return "a task folder, with any unsaved work. `node scripts/worktree.mjs cleanup <branch>` checks first";
+  return null;
+}
+
+/** A PowerShell parameter such as -Force, whose letters aren't grouped flags as in `rm -rf`. */
+const isPsParameter = (arg) => /^-[a-z]{4,}(?:[:=]|$)/i.test(arg) && !/^-[rRfFidvI]+$/.test(arg);
+
+function checkDelete(program, args, state) {
+  const flags = args.filter((a) => !isPsParameter(a));
   const recursive =
-    hasFlag(args, "r", ["--recursive"]) ||
-    hasFlag(args, "R") ||
+    hasFlag(flags, "r", ["--recursive"]) ||
+    hasFlag(flags, "R") ||
     args.some((a) => /^-(?:rec(?:urse)?|r)$/i.test(a) || /^\/s$/i.test(a));
   if (!["rm", "rmdir", "rd", "del", "remove-item", "ri"].includes(program) || !recursive) return null;
-  const dangerous = args.some((a) => {
-    const stripped = a.replace(/^-(?:literal)?path[:=]/i, "").replace(/^["']+|["']+$/g, "").replace(/\\/g, "/");
+  const targets = args.map((a) => a.replace(/^-(?:literal)?path[:=]/i, "").replace(/^["']+|["']+$/g, "").replace(/\\/g, "/"));
+  const dangerous = targets.some((stripped) => {
     const target = /^\/+\**$/.test(stripped)
       ? "/"
       : stripped.replace(/(?:\/\*+|\/)+$/, "").replace(/^([A-Za-z]:)\*+$/, "$1");
     return DANGEROUS_DELETE_RE.test(target) || /(^|\/)\.git$/i.test(target);
   });
-  return dangerous ? "Git guard: refusing to delete the repository history, a home folder or a drive." : null;
+  if (dangerous) return "Git guard: refusing to delete the repository history, a home folder or a drive.";
+  // cmd's switches, such as /s, look like paths.
+  const paths = targets.filter((t) => t && !/^-|^\/[a-z]$/i.test(t));
+  // With -Include or -Filter, PowerShell deletes only the files that match.
+  if (args.some((a) => /^-(?:inc|fil)/i.test(a))) return null;
+  const roots = projectRoots(state);
+  const lost = paths.map((t) => deletedWork(t, state.dir, roots)).find(Boolean);
+  return lost ? `Git guard: this deletes ${lost}. Ask the user first.` : null;
 }
 
 const MERGE_VAL_OPTS = new Set(["-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"]);
@@ -530,7 +588,10 @@ function checkMerge(args, { dir, source, deadline }) {
     const rules = about("rules/branches");
     if (Array.isArray(rules) && rules.some((rule) => rule.type === "required_status_checks")) return null;
   }
-  return "Git guard: GitHub doesn't require passing checks from everyone on the branch this merges into, or that couldn't be confirmed. Tell the user the pull request is ready to merge. An admin can turn the checks on with `node scripts/protect-main.mjs`.";
+  return [
+    "Git guard: GitHub doesn't require passing checks from everyone on the branch this merges into, or that couldn't be confirmed.",
+    "Tell the user the pull request is ready to merge. An admin can turn the checks on with `node scripts/protect-main.mjs`.",
+  ].join(" ");
 }
 
 function checkGh(args, state) {
@@ -720,7 +781,7 @@ function checkEntry({ words, redirects }, state) {
 
   if (program === "git") return checkGit(args, state);
   if (program === "gh") return checkGh(args, state);
-  return checkDelete(program, args);
+  return checkDelete(program, args, state);
 }
 
 function checkAll(source, state) {
@@ -736,5 +797,5 @@ export function checkCommand({ command, cwd }) {
   const label = findSecret(command);
   if (label) return `Secret guard: the command contains what looks like a ${label}.`;
   // A hook has 10 seconds, and a tool may run the command when it takes longer. So all lookups on GitHub share 7.
-  return checkAll(command, { dir: cwd, branches: new Map(), protected: new Map(), source: command, deadline: Date.now() + 7000 });
+  return checkAll(command, { dir: cwd, start: cwd, branches: new Map(), protected: new Map(), source: command, deadline: Date.now() + 7000 });
 }

@@ -16,6 +16,7 @@ const KINDS = {
   write_file: "write",
   edit_file: "write",
   view_file: "read",
+  grep_search: "search",
   write_to_file: "write",
   replace_file_content: "write",
   multi_replace_file_content: "write",
@@ -31,7 +32,7 @@ const KINDS = {
   apply_patch: "write",
 };
 
-const PATH_KEYS = ["Path", "AbsolutePath", "TargetFile", "file_path", "notebook_path", "path"];
+const PATH_KEYS = ["Path", "AbsolutePath", "TargetFile", "SearchPath", "file_path", "notebook_path", "path"];
 const RANGE_KEYS = ["StartLine", "EndLine", "offset", "limit"];
 // Text being replaced. A secret there is on its way out, so removing one must stay possible.
 const OLD_TEXT_KEYS = new Set(["old_string", "TargetContent", "Target"]);
@@ -64,7 +65,7 @@ export function readCall(payload) {
     cwd: path.resolve(base, args.Cwd || "."),
     paths,
     // One filter can hold several patterns, separated by spaces or by commas outside braces.
-    globs: typeof args.glob === "string" ? args.glob.split(/\s+|,(?![^{]*\})/).filter(Boolean) : [],
+    globs: [args.glob, args.Includes].flat().filter((g) => typeof g === "string").flatMap((g) => g.split(/\s+|,(?![^{]*\})/)).filter(Boolean),
     content,
     bounded: RANGE_KEYS.some((k) => args[k] != null),
   };
