@@ -1,6 +1,6 @@
 # Agentic Workflow Kit
 
-A starter kit for projects where AI agents write the code, docs and pull requests, and people make the decisions and merge.
+A starter kit for projects where AI agents write the code, docs and pull requests, and people make the decisions.
 
 It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex**, on macOS, Linux and Windows. It needs Git and Node.js 20.11 or later, and has no other dependencies. The GitHub CLI (`gh`) is needed for pull requests and cleanup.
 

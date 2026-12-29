@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { ENV, fakeGh, git, isWin, kit, node, repo, run, temp, TOKEN, write } from "./helpers.mjs";
+import { ENV, git, isWin, kit, mergeGh, node, repo, run, temp, TOKEN, write } from "./helpers.mjs";
 
 // Made at run time so the secret check doesn't flag this file.
 const WHSEC = `wh${"sec"}_${"a1b2c3d4".repeat(4)}`;
@@ -166,17 +166,27 @@ describe("agent guard", () => {
     }
   });
 
-  test("agents may merge only where GitHub requires checks on the target branch", { skip: isWin && "needs a stand-in for gh" }, () => {
-    const merge = (command, env) => ask(HARNESSES.antigravity.shell(command, onBranch), { ...fakeGh(), ...env });
-    const PR = "https://github.com/o/r/pull/4 main";
-    for (const c of ["gh pr merge", "gh pr merge 4 --merge", "gh pr merge 4 --auto --squash -b 'done'", "gh -R o/r pr merge 4 -d"]) {
-      assert.equal(merge(c, { PR, LIVE: "2" }), "allow", c);
-      assert.equal(merge(c, { PR, LIVE: "0" }), "deny", `no required checks: ${c}`);
-      assert.equal(merge(c, { LIVE: "2" }), "deny", `unknown pull request: ${c}`);
-    }
-    for (const c of ["gh pr merge 4 --admin", "gh pr merge --merge --admin=true 4", "gh api -X PUT repos/o/r/pulls/4/merge"]) {
-      assert.equal(merge(c, { PR, LIVE: "2" }), "deny", c);
-    }
+  test("agents may merge only where GitHub requires checks from everyone on the target branch", () => {
+    const env = mergeGh();
+    const merge = (command, more) => ask(HARNESSES.antigravity.shell(command, onBranch), { ...env, ...more });
+    for (const c of [
+      "gh pr merge", "gh pr merge 4 --merge", "gh pr merge 4 --auto --squash -b 'done'", "gh -R own/ruleset pr merge 4 -d", "gh pr merge 4 --repo=own/protected",
+      "gh pr merge https://github.com/own/protected/pull/4", "gh pr merge 4 && gh pr merge 5",
+    ]) assert.equal(merge(c), "allow", c);
+    for (const c of [
+      "gh pr merge 4 -R x/y", "gh pr merge 4 --repo x/y", "gh pr merge 4 --repo=x/y", "gh pr merge -Rx/y 4", "gh pr merge https://github.com/x/y/pull/4",
+      "gh pr merge 4 -R own/bypass", "gh pr merge 9", "gh pr merge 404", "gh pr merge 4 && gh pr merge 4 -R x/y",
+      "gh pr merge 4 -dR x/y", "GH_REPO=x/y gh pr merge 4", "export GH_REPO=x/y; gh pr merge 4", "gh pr merge 4 --repo own/protected --repo x/y",
+      "gh pr merge 4 --admin", "gh pr merge --merge --admin=true 4", "gh api -X PUT repos/own/protected/pulls/4/merge",
+    ]) assert.equal(merge(c), "deny", c);
+    const start = Date.now();
+    assert.equal(merge("gh pr merge 4 && gh pr merge 5 && gh pr merge 6 && gh pr merge 7", { SLOW: "1500" }), "deny", "too slow to check");
+    assert.ok(Date.now() - start < 9500, "answers before the hook's 10 seconds are over");
+  });
+
+  test("a Git Bash path after cd or -C is understood on Windows", { skip: !isWin && "Windows paths" }, () => {
+    const bash = onMain.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`);
+    for (const c of [`cd ${bash} && git commit -m x`, `git -C ${bash} commit -m x`]) assert.equal(ask(HARNESSES.antigravity.shell(c, onBranch)), "deny", c);
   });
 
   test("git checkout - returning to main blocks follow-up commit", () => {

@@ -198,14 +198,25 @@ function mergeJson(theirs, ours) {
   return out;
 }
 
+const GUARD_REL = ".agents/hooks/lib/commands.mjs";
+const guardDecidesMerges = () => Boolean(inTarget(GUARD_REL)) && read(path.join(target, GUARD_REL)).includes("function checkMerge(");
+const guardDecidedMerges = guardDecidesMerges();
+
 function mergeClaudeSettings(theirsText, oursText) {
   const theirs = JSON.parse(theirsText);
   const ours = JSON.parse(oursText);
   const hadKit = Boolean(prevManifest) || Boolean(kitHookId(theirs));
   const merged = mergeJson(theirs.hooks ? { ...theirs, hooks: withoutReminder(theirs.hooks) } : theirs, ours);
-  // Earlier kit versions denied Read(./.env.*), which blocks .env.example and fails kit tests, and every merge, which the guard now decides.
+  // Earlier kit versions put Read(./.env.*) in deny, which blocks .env.example and fails kit tests.
   if (hadKit && Array.isArray(merged.permissions?.deny)) {
-    merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => !["Read(./.env.*)", "Bash(gh pr merge *)"].includes(r)) };
+    merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => r !== "Read(./.env.*)") };
+  }
+  // They also denied every merge, which the guard now decides. Only the upgrade that brings that guard removes the rule:
+  // after that it is the project's own, and an edited guard that was left alone may not check merges at all.
+  const bringsGuard = !guardDecidedMerges && (guardDecidesMerges() || (dryRun && done.updated.includes(GUARD_REL)));
+  if (hadKit && bringsGuard && merged.permissions?.deny?.includes?.("Bash(gh pr merge *)")) {
+    merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => r !== "Bash(gh pr merge *)") };
+    console.log("Agents may now merge pull requests where GitHub requires passing checks. To keep that for people, add \"Bash(gh pr merge *)\" back to deny in .claude/settings.json.");
   }
   return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
 }

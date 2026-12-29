@@ -90,6 +90,9 @@ describe("installer", () => {
     assert.match(claude.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes("pre_tool_use.mjs"))).matcher, /NotebookEdit/);
     assert.ok(!claude.permissions.deny.includes("Read(./.env.*)"));
     assert.ok(!claude.permissions.deny.includes("Bash(gh pr merge *)"), "the guard decides about merges");
+    write(dir, ".claude/settings.json", JSON.stringify({ ...claude, permissions: { deny: ["Bash(gh pr merge *)"] } }));
+    assert.equal(node("scripts/install.mjs", [dir], kit).status, 0);
+    assert.ok(JSON.parse(read(".claude/settings.json")).permissions.deny.includes("Bash(gh pr merge *)"), "a rule the project added back stays");
     assert.ok(claude.permissions.deny.includes("Read(./my-secret)"));
     // Antigravity hooks: workflow-guard-and-rtk migrated to workflow-guard with active tool names, custom hook kept.
     const agy = JSON.parse(read(".agents/hooks.json"));
