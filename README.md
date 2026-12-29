@@ -84,7 +84,7 @@ Rules live in shared files. The parts specific to one tool are `.agents/hooks/li
 
 **Template repo rule:** This repository is a starter template. Keep `docs/wiki/` (including `decisions/_template.md`), `docs/raw/`, and `AGENTS.md` free of kit-specific ADRs, interview archives, project rules, or wiki entries. Record kit design changes in commits and pull requests instead.
 
-After a change, run:
+After a change, run the tests. While working, run only the file you need, such as `guard.test.mjs`:
 ```bash
-node --test .agents/tests/kit.test.mjs
+node --test .agents/tests/*.test.mjs   # in Windows PowerShell, the * needs Node.js 22
 ```
