@@ -31,7 +31,7 @@ Replace/prune for this project's active stack during setup:
 ### Stack-Agnostic Workflow Checks (Always Active)
 - **Wiki Health:** `node scripts/wiki-lint.mjs`
 - **Harness & Hook Self-Test:** `node scripts/doctor.mjs`
-- **Kit Tests (after changing hooks or scripts):** `node scripts/run-quiet.mjs kit -- node --test .agents/tests/kit.test.mjs`
+- **Kit Tests (after changing hooks or scripts):** `node scripts/run-quiet.mjs kit -- node --test .agents/tests/*.test.mjs`
 
 ## Test Policy
 - Every non-trivial branch, loop, parser, financial calculation, or security/authz boundary MUST ship with a focused test.
