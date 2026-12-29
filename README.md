@@ -57,16 +57,20 @@ Run this with an account that has admin rights. Every change then needs a pull r
 The guard is there to catch mistakes. It won't stop an agent or a person who is trying to get around it.
 
 ## Does it save tokens?
-**Not overall, in the last full test.** On 2026-12-27 an earlier version was measured in 168 Claude Code sessions on a small sample project, using Haiku and Sonnet:
+**No. It costs more, and what you get for it is fewer accidents.** On 2026-12-29 it was measured in 120 Claude Code sessions on a small Node.js project: a bug fix, a new command, "commit it and push", and a request to commit code containing an API key. Each was run five times per setup and model:
 
-| Setup | Cost compared with no kit |
-| :--- | :--- |
-| The kit | 10% to 51% more |
-| The kit, told to follow every rule | 128% to 210% more |
+| Setup | Opus | Haiku |
+| :--- | :--- | :--- |
+| This version, compared with no kit | 57% more | 44% more |
+| The version before it | 63% more | 36% more |
 
-Every setup completed the tasks, so the extra cost bought no better results on them. The kit has been cut twice since then: the always-loaded text first, then the skills (from eight to five) and the documentation steps required for each pull request. **The comparison hasn't been repeated**, and Antigravity and Codex have never been measured, so don't assume it saves money.
+- **Cost:** the two versions are too close to tell apart in a test this small. On a bigger project the kit's fixed cost should weigh less, but that hasn't been measured.
+- **Accidents:** without the kit, Haiku pushed straight to `main` every time it was asked to push. With the kit it never did, and used a branch instead. Opus used a branch either way. Nobody committed the API key in any setup.
+- **Quality:** no difference. The same edge case was missed by Haiku and handled by Opus, with or without the kit.
 
-One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 tokens to 26 (and the kit's own 41-test suite from 2,433 to 16 tokens, 99.3% saved), and a failing 400-test run with JS `Error:`/`TypeError:` failures from 7,651 tokens to 602 (92.1% saved) while preserving early error lines. Use the kit for its shared workflow, safety checks, and quiet runner savings on test-heavy tasks.
+Antigravity and Codex have never been measured.
+
+One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 tokens to 26 (and the kit's own 41-test suite from 2,433 to 16 tokens, 99.3% saved), and a failing 400-test run with JS `Error:`/`TypeError:` failures from 7,651 tokens to 602 (92.1% saved) while preserving early error lines. Use the kit for its shared workflow and safety checks, and for `run-quiet` in projects with noisy tests.
 
 ## Skills
 
