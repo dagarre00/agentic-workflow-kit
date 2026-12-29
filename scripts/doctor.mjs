@@ -188,6 +188,7 @@ check(workflows.some((text) => text.includes("scan-secrets.mjs")), "A CI workflo
 if (!isKitRepo && workflows.some((text) => text.includes("title=CI doesn't run the project's tests"))) {
   console.log("  [WARN] CI doesn't run this project's tests, so a green pull request doesn't show that the project still works.");
   console.log("         Add them to the \"Test the project\" step in .github/workflows/ci-guardrails.yml. Until then, a person merges.");
+  console.log("         If another workflow runs them, make it a required check on GitHub and delete that step.");
 }
 const lint = run(process.execPath, [inRoot("scripts", "wiki-lint.mjs")]);
 check(lint.status === 0, `Docs: ${lint.stdout.trim().split("\n")[0]}`, lint.stderr.trim());

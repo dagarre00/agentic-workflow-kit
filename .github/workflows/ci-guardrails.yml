@@ -37,7 +37,8 @@ jobs:
         run: .\scripts\init-workflow.ps1
 
       # Agents may merge once this job passes, so the project's own tests have to run in it. Replace the echo with your test
-      # commands and any setup they need. Until then doctor warns, and a person merges.
+      # commands and any setup they need. Until then doctor warns, and a person merges. If another required check runs them,
+      # delete this step.
       - name: Test the project
         if: github.event.repository.name != 'agentic-workflow-kit'
         shell: bash

@@ -56,6 +56,8 @@ describe("installer", () => {
       hooks: {
         PreToolUse: [
           { matcher: "Bash", hooks: [{ type: "command", command: "echo user-hook" }] },
+          { matcher: "Bash", hooks: [{ type: "command", command: "node .claude/hooks/my_pre_tool_use.mjs" }] },
+          { matcher: "Bash", hooks: [{ type: "command", command: "node .claude/hooks/pre_tool_use.mjs" }] },
           {
             matcher: "Bash|Read|Write|Edit",
             hooks: [
@@ -84,10 +86,11 @@ describe("installer", () => {
     // Claude settings: kit hook replaced in place (no duplicate), both user hooks (separate & shared matcher) preserved.
     const claude = JSON.parse(read(".claude/settings.json"));
     const preCmds = claude.hooks.PreToolUse.flatMap((g) => g.hooks.map((h) => h.command));
-    assert.equal(preCmds.filter((c) => c.includes("pre_tool_use.mjs")).length, 1);
+    assert.equal(preCmds.filter((c) => c.includes(".agents/hooks/pre_tool_use.mjs")).length, 1);
+    for (const own of ["my_pre_tool_use.mjs", "pre_tool_use.mjs"]) assert.ok(preCmds.includes(`node .claude/hooks/${own}`), own);
     assert.ok(preCmds.includes("echo user-hook"));
     assert.ok(preCmds.includes("echo shared-matcher-hook"));
-    assert.match(claude.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes("pre_tool_use.mjs"))).matcher, /NotebookEdit/);
+    assert.match(claude.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes(".agents/hooks/pre_tool_use.mjs"))).matcher, /NotebookEdit/);
     for (const rule of ["Bash(gh pr merge *)", "Read(./my-secret)"]) assert.ok(claude.permissions.deny.includes(rule), rule);
     // Antigravity hooks: workflow-guard gets the active tool names, custom hook kept.
     const agy = JSON.parse(read(".agents/hooks.json"));

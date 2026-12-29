@@ -1,6 +1,7 @@
 // Commands in the guard tests are text sent to the guard. None of them runs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { ENV, git, isWin, kit, mergeGh, node, repo, run, temp, TOKEN, write } from "./helpers.mjs";
@@ -67,6 +68,8 @@ describe("agent guard", () => {
     "ALLOW_AGENT_MERGE=1 gh pr merge 4",
     "git branch -D old", "git branch --delete --force old", "git worktree remove --force x",
     "rm -rf .", "rm -rf ./", "rm -rf *", "rm -rf ./*", "rm -rf ..", "rm -rf -- .", "cd src && rm -rf ..", "Remove-Item -Recurse -Force .", "Remove-Item * -Recurse", "rd /s /q .",
+    `cd .. && rm -rf ${path.basename(onBranch)}`, `Set-Location ..; Remove-Item -Recurse -Force ${path.basename(onBranch)}`,
+    `rm -rf "${os.homedir().replace(/\\/g, "/")}"`, "cd ~ && rm -rf *", "Remove-Item * -Recurse -Exclude *.md", "rm -Recurse -Force .", "rm -fr .",
     "rm -rf .worktrees", "rm -rf .worktrees/feat-w", "rm -rf node_modules .worktrees/*",
     "rm -rf ./.git", "Remove-Item -Recurse .git", 'rmdir /s /q "D:\\"', "del /s /q D:\\*", 'Remove-Item -Recurse -Force "C:\\"',
     'Remove-Item -Path="C:\\" -Recurse', 'Remove-Item -LiteralPath:"C:\\" -Recurse',
@@ -123,7 +126,8 @@ describe("agent guard", () => {
     "sed 's/\\.env/x/' README.md", "awk '/\\.env/' README.md",
     "cat .env.example", "cat example.env", "cat src/config.env.ts", "cat certs/public-ca.pem", "cat ~/.ssh/id_rsa.pub",
     "cp .env.example .env", "Copy-Item -Destination .env -Path .env.example",
-    "rm -rf node_modules", "rm -rf ~/tmp/build", "rm -rf dist/*", "cd dist && rm -rf *", "cd dist && rm -rf ./*", "rm -rf .worktrees/feat-w/node_modules", "rm -rf ../other", "rd /s /q dist",
+    "rm -rf node_modules", "rm -rf ~/tmp/build", "rm -rf dist/*", "cd dist && rm -rf *", "cd dist && rm -rf ./*", "rm -rf .worktrees/feat-w/node_modules", "rm -rf ../other", "rd /s /q dist", "cd .. && rm -rf other",
+    "Remove-Item * -Include *.log -Recurse", "Remove-Item -Path . -Include *.pyc -Recurse", "Remove-Item -Path .\\* -Filter *.log", "Remove-Item .\\* -Force", "rm -Force *",
     "cat src/*.ts", "cat .env.example*", "git show HEAD:src/a.ts", "git show HEAD:.env.example", "sort names.txt",
     "gh pr create --fill", "gh api repos/o/r/pulls/4/merge", "gh api -X GET repos/o/r/pulls/4/merge",
   ];
@@ -172,10 +176,13 @@ describe("agent guard", () => {
     ]) assert.ok(findSecret(line), line);
     for (const line of [
       `passwordHash: "${value}"`, `secretName: "${value}"`, `password: "correct horse battery staple 1"`, 'password: "your-password-goes-here-1"', "password: process.env.DB_PASSWORD_2",
-      "const password = generateRandomPassword2(16)", 'secret: "projects/1/secrets/db.json"', "JWT_SECRET=", 'type="password" name="user-password-field-1"', "password: ${{ secrets.DB_PASSWORD_1 }}",
+      "const password = generateRandomPassword2(16)", "password: hashedPasswordSha256Hex,", "secret = base64EncodedClientValue;", "secret = oauth2ClientCredentials.value",
+      "password = aws_secretsmanager_item2.db.arn", "secret: postgres-credentials-v2", "secret = secretsByServiceName1[0]", 'secret: "projects/1/secrets/db.json"', "JWT_SECRET=", 'type="password" name="user-password-field-1"', "password: ${{ secrets.DB_PASSWORD_1 }}",
     ]) assert.equal(findSecret(line), null, line);
     const start = performance.now();
-    for (const text of ["secret", "password:", "api_key: string ", "a_".repeat(5)]) findSecret(text.repeat(40000));
+    for (const text of ["secret", "password:", "api_key: string ", "a_".repeat(5), "secret=", "secret='"]) {
+      for (const end of ["", "(", ".a"]) findSecret(text.repeat(40000) + end);
+    }
     assert.ok(performance.now() - start < 1000, "stays linear on long lines");
   });
 
@@ -206,6 +213,15 @@ describe("agent guard", () => {
     const start = Date.now();
     assert.equal(merge("gh pr merge 4 && gh pr merge 5 && gh pr merge 6 && gh pr merge 7", { SLOW: "1500" }), "deny", "too slow to check");
     assert.ok(Date.now() - start < 9500, "answers before the hook's 10 seconds are over");
+  });
+
+  test("the project can't be deleted from a task folder or through ~", () => {
+    const [name, task] = [path.basename(onMain), path.join(onMain, ".worktrees", "feat-w")];
+    const { shell } = HARNESSES.antigravity;
+    assert.equal(ask(shell(`cd ../../.. && rm -rf ${name}`, task)), "deny");
+    const env = { ...ENV, HOME: temp, USERPROFILE: temp };
+    for (const c of [`rm -rf ~/${name}`, `rm -rf $HOME/${name}`]) assert.equal(ask(shell(c, onMain), env), "deny", c);
+    assert.equal(ask(shell("rm -rf ~/other", onMain), env), "allow");
   });
 
   test("a Git Bash path after cd or -C is understood on Windows", { skip: !isWin && "Windows paths" }, () => {

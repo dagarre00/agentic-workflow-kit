@@ -39,6 +39,9 @@ function matchesPatterns(branch, patterns) {
   return matched;
 }
 
+/** What GitHub runs `pull_request` for when a workflow doesn't name `types`. */
+const DEFAULT_PR_TYPES = ["opened", "synchronize", "reopened"];
+
 /** `[a, b]` or a single `a`. */
 const parseInlineList = (text) => text.replace(/^\[|\]$/g, "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -60,7 +63,7 @@ function parseYamlList(lines, startIdx, keyIndent) {
 
 /**
  * True when a GitHub Actions workflow's `on.pull_request` trigger runs for every PR targeting `branch`.
- * With a `paths` filter some PRs would never get the required checks, so they could never be merged.
+ * With a `paths` filter, or without a run for new commits, some PRs would never get the required checks and could never be merged.
  */
 export function ciCoversBranch(yaml, branch) {
   const lines = yaml.replace(/\r\n/g, "\n").split("\n");
@@ -103,10 +106,11 @@ export function ciCoversBranch(yaml, branch) {
     if (!cur.trim() || cur.trim().startsWith("#")) continue;
     const indent = cur.search(/\S/);
     if (indent <= childIndent) break;
-    const key = /^\s*(branches|branches-ignore|paths|paths-ignore)\s*:/.exec(cur)?.[1];
+    const key = /^\s*(branches|branches-ignore|paths|paths-ignore|types)\s*:/.exec(cur)?.[1];
     if (key) filters.set(key, parseYamlList(lines, i, indent));
   }
   if (filters.has("paths") || filters.has("paths-ignore")) return false;
+  if (filters.has("types") && !DEFAULT_PR_TYPES.every((type) => filters.get("types").includes(type))) return false;
   if (filters.has("branches")) return matchesPatterns(branch, filters.get("branches"));
   if (filters.has("branches-ignore")) return !matchesPatterns(branch, filters.get("branches-ignore"));
   return true;
@@ -196,7 +200,7 @@ function main() {
   if (!ciCoversBranch(ciYaml, repo.default_branch)) {
     throw new Error(
       `.github/workflows/ci-guardrails.yml does not run on every pull request to '${repo.default_branch}'. ` +
-      `Update its on.pull_request trigger to cover '${repo.default_branch}', without a paths filter, and push it first so pull requests aren't locked.`
+      `Update its on.pull_request trigger to cover '${repo.default_branch}', without a paths or types filter, and push it first so pull requests aren't locked.`
     );
   }
 

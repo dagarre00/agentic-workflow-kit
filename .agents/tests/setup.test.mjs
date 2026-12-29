@@ -220,7 +220,10 @@ describe("GitHub protection", () => {
     assert.equal(ciCoversBranch("on:\n  pull_request: { branches: [dev, main] }\n", "main"), true, "inline map");
     assert.equal(ciCoversBranch("on:\n  pull_request: { branches: [dev] }\n", "main"), false, "inline map for another branch");
     assert.equal(ciCoversBranch("on:\n  pull_request: { branches-ignore: [main] }\n", "main"), false);
-    assert.equal(ciCoversBranch("on:\n  pull_request: { types: [opened] }\n", "main"), true);
+    assert.equal(ciCoversBranch("on:\n  pull_request: { types: [opened] }\n", "main"), false, "new commits would get no checks");
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    types: [opened, synchronize, reopened, labeled]\n", "main"), true);
+    assert.equal(ciCoversBranch("on:\n  pull_request: { paths: ['src/**'] }\n", "main"), false);
+    assert.equal(ciCoversBranch("on:\n  pull_request:\n    paths-ignore: ['docs/**']\n", "main"), false);
     assert.equal(ciCoversBranch("on:\n  pull_request:\n    branches: main\n", "main"), true, "a single branch without a list");
     assert.equal(ciCoversBranch("on:\n  pull_request:\n    paths: ['src/**']\n", "main"), false, "other pull requests would wait forever");
     assert.equal(ciCoversBranch("on:\n  pull_request: {}\n", "main"), true);

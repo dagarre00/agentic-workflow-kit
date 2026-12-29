@@ -47,8 +47,9 @@ const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/([^\s:/@?#<>"'{}]*):([^\s/?
 const SECRET_NAME = "(?:(?:api|secret|private)[_-]?key|(?:access|auth)[_-]?token|secret|password|passwd)";
 // `=`, `:`, `:=` or `=>`, after the closing quote of a JSON key or a type such as `: string`.
 const ASSIGN = "['\"]?\\s*(?::\\s*(?:string|str)\\s*)?(?:=>|:=|[:=])\\s*";
-// A longer run without quotes that ends in ( is a function call.
-const VALUE = "(?:(['\"])([A-Za-z0-9/+_.=-]{16,})\\1|([A-Za-z0-9/+_=-]{20,})(?!\\())(?![A-Za-z0-9/+_=-])";
+// Without quotes, the last group is what follows the value: code such as `(`, `[` or `.name`. The match takes it in instead of
+// looking ahead, because a match that fails after a long value makes every later name in it start again.
+const VALUE = "(?:(['\"])([A-Za-z0-9/+_.=-]{16,})\\1(?![A-Za-z0-9/+_=-])|([A-Za-z0-9/+_=-]{20,})([(\\[]|\\.[A-Za-z_])?)";
 const GENERIC_ASSIGN_RE = new RegExp(SECRET_NAME + ASSIGN + VALUE, "gi");
 const PLACEHOLDER_RES = [
   /your[_-]|replace[_-]?me|change[_-]?me|placeholder|example|sample|redacted|dummy|fake|mock|insert[_-]|enter[_-]/i,
@@ -101,10 +102,18 @@ function hasSecretConnectionString(line) {
   return false;
 }
 
+/** True for names written without quotes, such as `hashedPasswordSha256Hex` or `postgres-credentials-v2`. */
+function isMadeOfWords(val) {
+  if (/[bcdfghjklmnpqrstvwxz]{5}/i.test(val)) return false; // rare in words, and common in random text
+  const parts = val.split(/[-_]|(?<=[a-z0-9])(?=[A-Z])|(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/);
+  return parts.every((part) => /^(?:v|\d{1,3}|[A-Z]{0,3}[a-z]{2,}|[A-Z]{2,})$/.test(part)) && parts.filter((part) => /\d/.test(part)).length <= 2;
+}
+
 function hasGenericSecret(line) {
   GENERIC_ASSIGN_RE.lastIndex = 0;
-  for (const [, quote, qVal, uVal] of line.matchAll(GENERIC_ASSIGN_RE)) {
+  for (const [, quote, qVal, uVal, next] of line.matchAll(GENERIC_ASSIGN_RE)) {
     const val = qVal || uVal;
+    if (!quote && ((next && /^[A-Za-z_]\w*$/.test(val)) || isMadeOfWords(val))) continue;
     if (NOT_A_VALUE_RES.some((re) => re.test(val)) || new Set(val).size < 6) continue;
     const hasAlphaNum = /[A-Za-z]/.test(val) && /\d/.test(val);
     const hasMixedCase = /[a-z]/.test(val) && /[A-Z]/.test(val);

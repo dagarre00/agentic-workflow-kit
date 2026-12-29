@@ -510,20 +510,36 @@ const contains = (outer, inner) => {
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 
+/** The project folders that a delete must not reach: the one the tool runs in, its main checkout, and the one the command moved to. */
+function projectRoots({ dir, start }) {
+  const roots = [...new Set([dir, start])].flatMap((from) => {
+    const [top, common] = git(["rev-parse", "--show-toplevel", "--git-common-dir"], from)?.split(/\r?\n/) ?? [];
+    if (!top) return [];
+    const gitDir = path.resolve(from, common);
+    return path.basename(gitDir) === ".git" ? [top, path.dirname(gitDir)] : [top];
+  });
+  return [...new Set(roots.map(realPath))];
+}
+
 /** What would be lost if `target`, or everything in it, is deleted recursively. */
-function deletedWork(target, dir, root) {
+function deletedWork(target, dir, roots) {
   // `*` and `src/*` empty the folder they are in.
-  const full = realPath(resolveDir(dir, target.replace(/(^|\/)\*+$/, "$1") || "."));
+  const named = target.replace(/(^|\/)\*+$/, "$1").replace(/^(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE)(?=\/|$)/i, () => os.homedir());
+  const full = realPath(resolveDir(dir, named || "."));
   if (contains(full, realPath(os.homedir()))) return "a home folder";
-  if (root && contains(full, root)) return "the whole project, with any work that isn't pushed";
+  if (roots.some((root) => contains(full, root))) return "the whole project, with any work that isn't pushed";
   if (/[\\/]\.worktrees(?:[\\/][^\\/]+)?$/.test(full)) return "a task folder, with any unsaved work. `node scripts/worktree.mjs cleanup <branch>` checks first";
   return null;
 }
 
-function checkDelete(program, args, dir) {
+/** A PowerShell parameter such as -Force, whose letters aren't grouped flags as in `rm -rf`. */
+const isPsParameter = (arg) => /^-[a-z]{4,}(?:[:=]|$)/i.test(arg) && !/^-[rRfFidvI]+$/.test(arg);
+
+function checkDelete(program, args, state) {
+  const flags = args.filter((a) => !isPsParameter(a));
   const recursive =
-    hasFlag(args, "r", ["--recursive"]) ||
-    hasFlag(args, "R") ||
+    hasFlag(flags, "r", ["--recursive"]) ||
+    hasFlag(flags, "R") ||
     args.some((a) => /^-(?:rec(?:urse)?|r)$/i.test(a) || /^\/s$/i.test(a));
   if (!["rm", "rmdir", "rd", "del", "remove-item", "ri"].includes(program) || !recursive) return null;
   const targets = args.map((a) => a.replace(/^-(?:literal)?path[:=]/i, "").replace(/^["']+|["']+$/g, "").replace(/\\/g, "/"));
@@ -536,8 +552,10 @@ function checkDelete(program, args, dir) {
   if (dangerous) return "Git guard: refusing to delete the repository history, a home folder or a drive.";
   // cmd's switches, such as /s, look like paths.
   const paths = targets.filter((t) => t && !/^-|^\/[a-z]$/i.test(t));
-  const top = git(["rev-parse", "--show-toplevel"], dir);
-  const lost = paths.map((t) => deletedWork(t, dir, top && realPath(top))).find(Boolean);
+  // With -Include or -Filter, PowerShell deletes only the files that match.
+  if (args.some((a) => /^-(?:inc|fil)/i.test(a))) return null;
+  const roots = projectRoots(state);
+  const lost = paths.map((t) => deletedWork(t, state.dir, roots)).find(Boolean);
   return lost ? `Git guard: this deletes ${lost}. Ask the user first.` : null;
 }
 
@@ -763,7 +781,7 @@ function checkEntry({ words, redirects }, state) {
 
   if (program === "git") return checkGit(args, state);
   if (program === "gh") return checkGh(args, state);
-  return checkDelete(program, args, state.dir);
+  return checkDelete(program, args, state);
 }
 
 function checkAll(source, state) {
@@ -779,5 +797,5 @@ export function checkCommand({ command, cwd }) {
   const label = findSecret(command);
   if (label) return `Secret guard: the command contains what looks like a ${label}.`;
   // A hook has 10 seconds, and a tool may run the command when it takes longer. So all lookups on GitHub share 7.
-  return checkAll(command, { dir: cwd, branches: new Map(), protected: new Map(), source: command, deadline: Date.now() + 7000 });
+  return checkAll(command, { dir: cwd, start: cwd, branches: new Map(), protected: new Map(), source: command, deadline: Date.now() + 7000 });
 }

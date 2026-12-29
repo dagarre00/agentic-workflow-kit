@@ -117,8 +117,8 @@ const START = "<!-- agentic-workflow-kit:start -->";
 const END = "<!-- agentic-workflow-kit:end -->";
 const append = (theirs, addition) => `${theirs.trimEnd()}\n\n${addition.trim()}\n`;
 
-/** True for a hook, or a group of hooks, that runs the kit's guard. */
-const isKitHook = (value) => JSON.stringify(value ?? null).includes("pre_tool_use.mjs");
+/** True for a hook, or a group of hooks, that runs the kit's guard. Antigravity starts it in .agents/, so its path is `./hooks/`. */
+const isKitHook = (value) => /(?:\.agents|[\s"']\.)\/hooks\/pre_tool_use\.mjs/.test(JSON.stringify(value ?? null));
 
 /** Puts the kit's current hook where the project has an older one, and keeps the project's own hooks. */
 function mergeHookArray(theirs, ours) {
