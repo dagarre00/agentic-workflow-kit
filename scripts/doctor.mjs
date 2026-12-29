@@ -56,6 +56,7 @@ const HARNESSES = [
       Bash: SHELL_ARGS,
       PowerShell: SHELL_ARGS,
       Read: { file_path: inRoot(".env") },
+      Grep: { pattern: ".", path: inRoot(".env") },
       Write: { file_path: inRoot(".env"), content: "A=1" },
       Edit: { file_path: inRoot(".env"), new_string: "A=1" },
       NotebookEdit: { notebook_path: inRoot(".env"), new_source: "A=1" },

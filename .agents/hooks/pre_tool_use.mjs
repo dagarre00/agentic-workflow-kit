@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { checkCommand } from "./lib/commands.mjs";
+import { isSecretGlob } from "./lib/globs.mjs";
 import { readCall, writeDecision } from "./lib/harness.mjs";
 import { findSecret, isSecretFile } from "./lib/secrets.mjs";
 
@@ -46,6 +47,11 @@ function checkRead({ paths, bounded, cwd }) {
   return null;
 }
 
+function checkSearch({ paths, globs, cwd }) {
+  const secret = paths.find((file) => isBlockedSecretFile(file, cwd)) ?? globs.find(isSecretGlob);
+  return secret ? `Secret guard: refusing to search '${secret}', which holds secret values. Use the names in .env.example.` : null;
+}
+
 function checkWrite({ paths, content, cwd }) {
   const secretFile = paths.find((file) => isBlockedSecretFile(file, cwd));
   if (secretFile) return `Secret guard: refusing to write '${secretFile}'. Ask the user to create it.`;
@@ -59,7 +65,7 @@ function checkWrite({ paths, content, cwd }) {
 try {
   const payload = JSON.parse(fs.readFileSync(0, "utf8"));
   const call = readCall(payload);
-  const check = { shell: checkCommand, read: checkRead, write: checkWrite }[call.kind];
+  const check = { shell: checkCommand, read: checkRead, search: checkSearch, write: checkWrite }[call.kind];
   writeDecision(call.harness, check?.(call) ?? null);
 } catch (error) {
   // An accident guard must not block all work when it breaks itself, but it must say so.

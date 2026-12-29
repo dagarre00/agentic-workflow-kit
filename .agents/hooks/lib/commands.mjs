@@ -2,6 +2,7 @@
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { isSecretGlob } from "./globs.mjs";
 // An upgrade keeps a project's own version of secrets.mjs, so import only what older versions export too.
 import { findSecret, isEnvTemplate, isSecretFile } from "./secrets.mjs";
 
@@ -200,11 +201,6 @@ function isBlockedSecretFile(file, dir) {
     return spawnSync("git", ["check-ignore", "-q", "--", file], { cwd: dir, timeout: 2000, windowsHide: true }).status === 0;
   }
   return false;
-}
-
-/** True for a search filter that selects secret files, such as `.env*` or `*.pem`. One that starts with ! leaves them out. */
-function isSecretGlob(glob) {
-  return !glob.startsWith("!") && glob.split(/[,{}]+/).some((part) => isSecretFile(part.replace(/[*?]+$/, "").replace(/[*?]+/g, "x")));
 }
 
 const programName = (word) => word.replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();

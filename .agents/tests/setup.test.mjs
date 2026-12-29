@@ -27,6 +27,7 @@ describe("setup and doctor", () => {
     "Antigravity active read_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|read_file", "")),
     "Antigravity legacy view_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|view_file", "")),
     "Claude Code hooks removed": (d) => write(d, ".claude/settings.json", "{}"),
+    "Claude Code Grep not matched": (d) => edit(d, ".claude/settings.json", (s) => s.replace("|Grep", "")),
     "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
     "guard broken": (d) => write(d, ".agents/hooks/lib/commands.mjs", "syntax error"),
     "secret patterns emptied": (d) => edit(d, ".agents/hooks/lib/secrets.mjs", (s) => s.replace(/const SECRET_PATTERNS = \[[\s\S]*?\n\];/, "const SECRET_PATTERNS = [];")),
@@ -49,6 +50,27 @@ describe("setup and doctor", () => {
     const results = await Promise.all(copies.map(async ({ name, copy }) => [name, await doctor(copy)]));
     const expected = copies.map(({ name }) => [name, name === "untouched" ? 0 : 1]);
     assert.deepEqual(results, expected);
+  });
+
+  // On Windows the link is a junction, and `git add .` used to stage copies of the files behind it.
+  test("the tracked skills link stays a link after git add", () => {
+    const origin = installed();
+    const blob = run("git", ["hash-object", "-w", "--stdin"], origin, { input: "../.agents/skills" }).stdout.trim();
+    git(origin, "add", ".");
+    git(origin, "rm", "-rq", "--cached", "--ignore-unmatch", ".claude/skills");
+    git(origin, "update-index", "--add", "--cacheinfo", `120000,${blob},.claude/skills`);
+    git(origin, "commit", "-qm", "kit");
+    const dir = `${origin}-clone`;
+    git(temp, "clone", "-q", origin, dir);
+    assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
+    for (const all of [".", "-A"]) {
+      write(dir, "a.txt", `${all}\n`);
+      git(dir, "add", all);
+      assert.equal(git(dir, "diff", "--cached", "--name-only"), "a.txt");
+      git(dir, "commit", "-qm", "work"); // the pre-commit hook rejects copies too
+    }
+    assert.match(git(dir, "ls-files", "-s", ".claude/skills"), /^120000 /);
+    assert.ok(fs.existsSync(path.join(dir, ".claude/skills/pr-reviewer/SKILL.md")));
   });
 
   test("doctor warns when template kit-only block remains outside the kit repo", () => {

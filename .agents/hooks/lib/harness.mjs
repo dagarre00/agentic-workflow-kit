@@ -23,6 +23,7 @@ const KINDS = {
   Bash: "shell",
   PowerShell: "shell",
   Read: "read",
+  Grep: "search",
   Write: "write",
   Edit: "write",
   MultiEdit: "write",
@@ -41,7 +42,7 @@ function textValues(value) {
   return Object.entries(value).flatMap(([key, v]) => (OLD_TEXT_KEYS.has(key) ? [] : textValues(v)));
 }
 
-/** Turns any harness's payload into { harness, kind, command, cwd, paths, content, bounded }. */
+/** Turns any harness's payload into { harness, kind, command, cwd, paths, globs, content, bounded }. */
 export function readCall(payload) {
   const isAgy = Boolean(payload.toolCall);
   const name = isAgy ? payload.toolCall.name : payload.tool_name;
@@ -62,6 +63,8 @@ export function readCall(payload) {
     command: String(args.CommandLine ?? args.command ?? (name === "manage_task" ? args.Input : "") ?? ""),
     cwd: path.resolve(base, args.Cwd || "."),
     paths,
+    // One filter can hold several patterns, separated by spaces or by commas outside braces.
+    globs: typeof args.glob === "string" ? args.glob.split(/\s+|,(?![^{]*\})/).filter(Boolean) : [],
     content,
     bounded: RANGE_KEYS.some((k) => args[k] != null),
   };

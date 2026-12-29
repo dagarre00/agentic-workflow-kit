@@ -40,7 +40,8 @@ const INVENTORY_PATTERNS = [
   [/(?:api[_-]?key|secret|token|password|private[_-]?key)\s*[:=]\s*['"]?[A-Za-z0-9/+_=-]{16,}/i, "secret value"],
 ];
 
-const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/([^\s:/@?#<>"'{}]*):([^\s@/?#<>"'{}]+)@([^\s/?#@<>"'{}]+)/gi;
+// A password can contain an unescaped @, so the host starts after the last one.
+const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/([^\s:/@?#<>"'{}]*):([^\s/?#<>"'{}]+)@([^\s/?#@<>"'{}]+)/gi;
 const GENERIC_ASSIGN_RE =
   /\b(?:[A-Za-z0-9_]*[_-])?(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?secret|webhook[_-]?secret|apiKey|secretKey|accessToken|authToken|clientSecret|privateKey)\b\s*[:=]\s*(?:(['"])([A-Za-z0-9/+_.=-]{16,})\1|([A-Za-z0-9/+_=-]{20,}))(?![A-Za-z0-9/+_=-])/gi;
 const PLACEHOLDER_RE =
