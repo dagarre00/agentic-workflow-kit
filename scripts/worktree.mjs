@@ -87,6 +87,8 @@ function isManagedSkillLink(dir, rel) {
       const sub = path.join(top, parts[2]);
       const subStat = fs.lstatSync(sub);
       if (subStat.isSymbolicLink() && fs.realpathSync(sub) === fs.realpathSync(path.join(shared, parts[2]))) return true;
+      // The pointer file that link-skills.mjs writes on Windows. Not imported, because an upgrade can leave an older link-skills.mjs.
+      if (parts.length === 4 && parts[3] === "SKILL.md" && fs.readFileSync(path.join(dir, posix), "utf8").includes("<!-- Made by scripts/init-workflow.mjs.")) return true;
     }
   } catch {}
   return false;
