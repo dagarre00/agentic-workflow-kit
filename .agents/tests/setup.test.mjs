@@ -287,7 +287,7 @@ describe("GitHub protection", () => {
     const sent4 = path.join(temp, "sent-4.json");
     const locked = node("scripts/protect-main.mjs", [], narrowRepo, { env: { ...fakeGh(), DEFAULT_BRANCH: "develop", SENT: sent4, EXISTING: "404", LIVE: JSON.stringify(live) } });
     assert.equal(locked.status, 1);
-    assert.match(locked.stderr, /does not run on pull requests to 'develop'/);
+    assert.match(locked.stderr, /does not run on every pull request to 'develop'/);
     assert.ok(!fs.existsSync(sent4), "must not call PUT when CI does not cover default branch");
   });
 });
