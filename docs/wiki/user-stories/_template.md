@@ -2,8 +2,6 @@
 type: story
 status: draft
 sources: []
-verified: 2026-12-27
-stale_after: 60d
 ---
 
 # `US-001`: `<Short Imperative Title>`

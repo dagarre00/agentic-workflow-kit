@@ -2,8 +2,6 @@
 type: persona
 status: draft
 sources: []
-verified: 2026-12-27
-stale_after: 90d
 ---
 
 # Persona: `<Role / Archetype Name>`

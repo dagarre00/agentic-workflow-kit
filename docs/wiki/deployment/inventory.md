@@ -2,8 +2,6 @@
 type: inventory
 status: active
 sources: []
-verified: 2026-12-27
-stale_after: 30d
 ---
 
 # Deployment Services & Secrets Inventory
@@ -26,4 +24,15 @@ stale_after: 30d
 ## Environments & Promotion Flow
 1. **Local:** `.env` (gitignored, copied from `.env.example` containing placeholder keys only).
 2. **Staging / Preview:** Deployed from PRs or `main` smoke pipeline.
-3. **Production:** Deployed strictly from human-approved `main` commits per [deploy-and-rollback.md](./runbooks/deploy-and-rollback.md).
+3. **Production:** Deployed strictly from human-approved `main` commits.
+
+## Deploy
+1. Check that CI passed, a person merged the pull request, and every new secret name above exists in the target vault.
+2. Run database migrations. They must work with both the old and the new code.
+3. Deploy: *(command or pipeline)*
+4. Check the health endpoint, login, and one critical read and write.
+
+## Roll back
+1. Point traffic back to the previous healthy version: *(command)*
+2. Don't run destructive down-migrations without checking compatibility first.
+3. Fix it on a new branch, and record the cause in the pull request.

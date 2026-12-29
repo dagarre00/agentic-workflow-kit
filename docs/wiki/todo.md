@@ -2,24 +2,19 @@
 type: todo
 status: active
 sources: []
-verified: 2026-12-27
-stale_after: 14d
 ---
 
-# Project Todo & Active Work Tracker
+# Todo
 
-## Active / In-Progress Worktrees
-| Task ID | Summary | Branch / Worktree | PR | Owner Agent | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `T-001` | Run project discovery exploratory interview | `docs/discovery-interview` | — | `exploratory-interview` | Pending |
+> Each item starts with its ID, which is also its branch name: `<type>/<short-name>`.
+> See what is free with `node scripts/worktree.mjs todo`. Take one with `node scripts/worktree.mjs take <id>`.
+> To start something that isn't listed, add `--new`. Other people can ask for things by opening a GitHub issue. Approved requests are added here.
+> Don't mark items as taken here. Delete an item in the pull request that finishes it.
 
-## Prioritized Backlog
-- [ ] `T-001` Generate role-based discovery HTML interview and compile answers into Personas, User Stories, FRs, and Architecture.
-- [ ] `T-002` Populate [deployment/inventory.md](./deployment/inventory.md) with hosting services and secret names/vaults.
-- [ ] `T-003` Configure stack-specific quiet test/lint commands in [testing-strategy.md](./testing-strategy.md).
+```markdown
+- [ ] `feat/export-invoices`: Export invoices as PDF ([US-004](./user-stories/US-004-export-invoices.md))
+```
 
-## Blocked / Awaiting Human Review
-- *(None)*
+## Next
 
-## Recently Completed
-- [x] `T-000` Scaffolded ICM + LLM Wiki structure and multi-harness SSoT configs.
+## Later

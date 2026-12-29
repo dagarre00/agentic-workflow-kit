@@ -2,8 +2,6 @@
 type: adr
 status: draft
 sources: []
-verified: 2026-12-27
-stale_after: 365d
 ---
 
 # `ADR-0001`: `<Short Decision Title>`

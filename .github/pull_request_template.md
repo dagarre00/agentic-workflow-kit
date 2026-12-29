@@ -1,19 +1,15 @@
 ## Summary
-- **Linked Task / Story:** `T-XXX` / `US-XXX`
-- **What changed:** <!-- Concise 2-4 bullet summary -->
+- **Todo / story / request:** <!-- feat/export-invoices, US-001, Closes #12 -->
+- **What changed:** <!-- 2-4 bullets -->
 
-## Verification Evidence (Quiet Outputs)
-- [ ] Lint & typecheck passed
-- [ ] Full test suite passed
-- [ ] Focused tests added for every new non-trivial branch / security boundary
-- [ ] `node scripts/wiki-lint.mjs` passed
-- [ ] `pr-reviewer` rounds: `1` (up to 3 for risky changes) — Verdict: `APPROVED_FOR_HUMAN`
+## Checks
+- [ ] Full test suite, lint and type checks passed
+- [ ] New logic that can break has a test
+- [ ] `docs/wiki/` pages this change affects are updated, and `node scripts/wiki-lint.mjs` passed
+- [ ] New services and secret **names** (never values) are in `docs/wiki/deployment/inventory.md`
+- [ ] `pr-reviewer` verdict: <!-- APPROVED_FOR_HUMAN, or "not needed" if the change is neither risky nor over 400 lines -->
+- [ ] The finished todo is deleted from `docs/wiki/todo.md`, if it was listed
 
-## Wiki & Ops Sync
-- [ ] Updated affected `docs/wiki/` pages + `index.md` + `log.md`
-- [ ] Any new env vars / services registered in `docs/wiki/deployment/inventory.md` (**NAMES ONLY — zero values**)
-- [ ] UI reviews or exploratory interviews archived under `docs/raw/` (if applicable)
-
-## Ponytail Handoff (Required)
-- **Skipped / not checked:** <!-- 1 line -->
-- **Risks & `shortcut:` markers to know:** <!-- 1 line -->
+## Handoff
+- **Skipped or not checked:** <!-- 1 line -->
+- **Risks and `shortcut:` comments:** <!-- 1 line -->

@@ -6,31 +6,33 @@ license: MIT
 
 # Ponytail coder
 
-Solve the **complete** task with the smallest clear diff that preserves security, correctness, accessibility, and existing structure.
+Solve the whole problem with the least new code. Be lazy about the solution, never about the task.
 
-## Before writing
-1. Open only the 1–3 wiki pages the task needs (such as `docs/wiki/architecture/overview.md`, `testing-strategy.md`, `non-functional-requirements.md` or the target story). Skip `todo.md` and `log.md` unless relevant.
-2. Locate touched symbols via `context-hygiene` (names → `rg -l` → `rg -n` → bounded reads).
-3. Find every caller, test, fixture, config, export, migration, and wiki page affected. For bugs, fix the root cause once in shared code.
-4. If a required input is missing or a placeholder, stop and ask. Never invent schema fields, API members or citations.
+## Before you write
+1. Read the task and the code it touches. If a required input is missing or a placeholder, stop and ask.
+2. List every place the change must reach: callers, tests, fixtures, config, exports, migrations, docs.
+3. Ask what it could break for users: lost or exposed data, callers that stop working. Handling that is in scope. Extra features are not.
+4. For a bug, search every caller first, then fix the root cause once in the shared code.
 
-## Minimalism ladder (stop at the first rung that fully solves the task)
-1. **Skip unrequested work:** no speculative flags, abstractions, or "for later" hooks; note what you skipped in one line.
-2. **Reuse codebase primitives:** existing helpers, services, and house UI components.
-3. **Use stdlib / platform features** (house UI components beat raw native widgets).
-4. **Use existing dependencies:** never add a dependency for a few lines of code.
-5. **Prefer clarity over golf:** concise, readable code; deletion beats addition.
+## Take the first option that fully works
+1. **Leave it out.** Nobody asked for the option, wrapper, config or "for later" code. Name what you left out in one line.
+2. **Reuse what this codebase has**, the way the surrounding code uses it. A house component beats a native widget.
+3. **Use the standard library or the platform.**
+4. **Use an installed dependency.** Don't add one for a few lines.
+5. **Write the minimum new code.** Clear beats clever, and deleting beats adding. Keep the existing structure and naming.
+
+Between two options of the same size, take the one that handles edge cases correctly.
 
 ## Never cut
-- Trust-boundary validation (user input, webhooks, external APIs, auth/authz).
-- Error handling preventing silent data loss or corruption.
-- Security controls (injection, path traversal, SSRF, secrets, rate limits).
-- Accessibility (semantic HTML, keyboard focus, contrast >= 4.5:1, >= 12px text).
-- Explicit requirements and edge cases.
+- Validation where outside data comes in: users, webhooks, APIs, files
+- Error handling that prevents lost or corrupted data, including in code you move or merge
+- Security: permissions, injection, path traversal, secrets, rate limits
+- Accessibility: semantic HTML, keyboard use, visible focus, contrast
+- Anything the user asked for, or that `docs/wiki/non-functional-requirements.md` requires
 
-## Verify & hand off
-1. Ship a focused, behavior-asserting test for every new non-trivial branch, loop, parser, financial calc, or security check.
-2. Run verification via `node scripts/run-quiet.mjs <label> -- <cmd>`; inspect logs only on failure. Targeted tests are enough for small, scoped edits; run the full suite for shared code, cross-cutting changes, security boundaries, and before a PR.
-3. Mark deliberate scaling/behavioral shortcuts with one line: `// shortcut: <limit>, <when to upgrade>`. Comment *why*, not *what*.
-4. Sync affected `docs/wiki/` pages (including `deployment/inventory.md` names only) if needed.
-5. End your reply with: **Skipped / not checked** (with counts, such as "2 tests skipped") and **Risks / `shortcut:` added**.
+## Check it
+- New logic that can break (a branch, loop, parser, money, security) ships with one small test that fails if the logic is wrong. Trivial changes need none.
+- Test real or representative input, including missing, blank and null values. A test of your own mock proves nothing.
+- Mark a shortcut that has a known limit: `// shortcut: <limit>, <when to upgrade>`. Other comments say why, not what.
+
+End your reply with what you skipped or didn't check, and any risk the user should know about.

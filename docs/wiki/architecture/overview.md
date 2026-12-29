@@ -2,13 +2,11 @@
 type: architecture
 status: draft
 sources: []
-verified: 2026-12-27
-stale_after: 90d
 ---
 
 # Architecture Overview
 
-> Keep under 200 lines. Link deeper details to [data-model.md](./data-model.md), [api-contracts.md](./api-contracts.md), and [decisions/_template.md](../decisions/_template.md).
+> Keep under 200 lines. When a section outgrows this page, move it to its own page and link it here.
 
 ## System Boundaries & Modules
 ```mermaid
@@ -20,4 +18,18 @@ flowchart LR
 ## Directory Ownership Map
 | Path | Responsibility | Key Entry Points |
 | :--- | :--- | :--- |
-| *(Populate during bootstrap)* | — | — |
+| *(Fill in during setup)* | — | — |
+
+## Data model
+| Entity | Storage | Primary Key | Rules that must always hold |
+| :--- | :--- | :--- | :--- |
+| *(Define after discovery)* | — | — | — |
+
+Schema changes stay backward-compatible during rollout: add first, remove later.
+
+## APIs
+| Method & Path | Auth Required | Request | Response / Errors |
+| :--- | :--- | :--- | :--- |
+| *(Define per feature)* | — | — | — |
+
+Errors return a structured code, never a stack trace or a secret.

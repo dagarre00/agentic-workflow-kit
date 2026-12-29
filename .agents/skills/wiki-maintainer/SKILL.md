@@ -1,31 +1,47 @@
 ---
 name: wiki-maintainer
-description: Update, query or check the docs in docs/wiki. Use when facts, services or decisions change.
+description: Ingest sources into docs/wiki, update it, answer from it or lint it. Use when someone adds a brief, transcript, spec or interview answers, or when facts, services or decisions change.
 license: MIT
 ---
 
 # Wiki maintainer
 
-Keep `docs/` a progressive-disclosure knowledge base verified by `node scripts/wiki-lint.mjs`.
+`docs/raw/` holds the original sources. `docs/wiki/` holds what they mean for the project.
 
-## Invariants
-1. **Template repo guard:** While working inside `agentic-workflow-kit` itself (before cloning into a real project), keep `docs/wiki/` (including `decisions/`) and `docs/raw/` as blank starter templates—do not add kit-specific ADRs, rules, or wiki entries.
-2. **`docs/raw/` is immutable:** never edit or delete archived raw files.
-3. **One canonical home per fact:** update one page and link to it; read `docs/wiki/index.md` first and open only 1–3 needed pages.
-4. **OKF v0.2 frontmatter** on every `docs/wiki/**/*.md` page:
-   `type`, `status` (`draft|active|superseded|deprecated`), `sources: ["raw/..."]`, `verified: YYYY-MM-DD`, `stale_after: 90d`.
-5. **Zero secret values in `docs/wiki/deployment/inventory.md`:** list names, environments, vault paths, owners, and rotation only.
-6. **Immutable active ADRs:** never rewrite an accepted ADR; add `ADR-NNNN-<slug>.md` and mark the old one `status: superseded` with a forward link.
-7. **Evidence only:** cite only standards and sources present in the codebase or `docs/raw/`. Mark example placeholders clearly so nobody copies them verbatim into a real spec.
+## Ingest
+1. Run `node scripts/wiki-lint.mjs`. It lists files in `docs/raw/` that no page cites yet. If the user pasted the source or it is elsewhere, save it unchanged in `docs/raw/specs/` first.
+2. Read the source and `docs/wiki/index.md`, then only the pages it affects.
+3. Put each fact on one page:
 
-## Operations
-- **Ingest raw source:** verify file in `docs/raw/<category>/` → update impacted `docs/wiki/` pages citing `sources:` and today's `verified:` → update `index.md` → append `## [YYYY-MM-DD] ingest | <title> -> <pages>` to `log.md`.
-- **PR auto-sync:** in the same PR, update any affected page:
-  - Env vars/services → `deployment/inventory.md` (names only)
-  - Schema/endpoints → `architecture/data-model.md`, `api-contracts.md`, `overview.md`
-  - Tasks/blockers → `todo.md` · FRs/stories → `functional-requirements.md`, `user-stories/`
-  - UI tokens/components → `design-system.md` · Test commands → `testing-strategy.md`
-  - New `shortcut:` comments → run `node scripts/harvest-debt.mjs`
-  - Update `index.md` and append `## [YYYY-MM-DD] sync | <summary>` to `log.md`.
-- **Query:** open `docs/wiki/index.md` first, read only the relevant pages/raw sources, and file reusable syntheses back to the wiki.
-- **Lint:** run `node scripts/wiki-lint.mjs` (exits `0`), check for semantic contradictions, and log `## [YYYY-MM-DD] lint | <summary>`.
+| Fact | Page |
+| :--- | :--- |
+| Who uses it | `personas/<name>.md`, from `_template.md` |
+| What they need | `user-stories/US-NNN-<slug>.md`, from `_template.md` |
+| What it must do | `functional-requirements.md` |
+| Security, speed, accessibility | `non-functional-requirements.md` |
+| Modules, data, APIs | `architecture/overview.md` |
+| A choice between real options | `decisions/ADR-NNNN-<slug>.md`, from `_template.md` |
+| Screens and components | `design-system.md` |
+| Services, secret names, deploy steps | `deployment/inventory.md` |
+| Work to do later | `todo.md` |
+| Project terms | `glossary.md` |
+
+4. Add the source to `sources:` on every page you changed, for example `sources: ["raw/specs/brief.md"]`. A folder also works.
+5. If it contradicts the wiki, show the user both versions and ask. Don't pick one silently.
+6. Link new pages from `index.md`, then lint again.
+
+If nothing in a source is worth keeping, tell the user instead of writing filler.
+
+## Update
+In the same pull request as the code, change the pages it made wrong. Git history is the log, and planned work goes in `todo.md`.
+
+## Lint
+`node scripts/wiki-lint.mjs` finds broken links and sources, pages missing from the index, bad frontmatter, secrets and sources not ingested yet. It can't tell whether a page is true. If asked for a full check, also look for pages that contradict each other or the code.
+
+## Rules
+- Every page starts with `type` and `status` (`draft`, `active`, `superseded` or `deprecated`). Add `sources` when there are any.
+- Never edit or delete files in `docs/raw/`.
+- Never write secret values, only names.
+- Don't rewrite an accepted decision. Add a new one, and mark the old one `superseded` with a link to it.
+- Don't invent facts. Leave a gap and say so.
+- In the `agentic-workflow-kit` template itself, keep the wiki and `docs/raw/` blank.

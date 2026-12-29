@@ -2,13 +2,11 @@
 type: nfr
 status: active
 sources: []
-verified: 2026-12-27
-stale_after: 90d
 ---
 
 # Non-Functional Requirements (Quality Floor)
 
-> **Ponytail Rule:** Nothing in this file may ever be cut for brevity.
+> Nothing in this file may be cut to make a change smaller.
 
 ## Security & Trust Boundaries
 - Validate and sanitize all external inputs at system boundaries (HTTP handlers, webhooks, CLI args, file uploads).
