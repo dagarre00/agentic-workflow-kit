@@ -382,14 +382,28 @@ for (const rel of new Set([...Object.keys(prevManifest?.files ?? {}), ...kitHist
 }
 const uneditedRetired = new Set([...retired.values()].flat().filter(isUnedited));
 const leftAlone = new Set(done.yours.map((entry) => entry.split(" ")[0]));
+const keptRetired = new Set();
+const found = new Map();
 /** The project's own files that mention `name`. Kit files don't count, because this run has replaced or will remove them. */
 function mentions(name) {
-  const res = spawnSync("git", ["grep", "-lzIF", "--untracked", "-e", name], { cwd: target, encoding: "utf8", windowsHide: true });
-  return (res.stdout ?? "").split("\0").filter((rel) => {
-    if (!rel || rel === MANIFEST_REL || uneditedRetired.has(rel)) return false;
+  if (!found.has(name)) {
+    // These settings stop a user's own Git config from breaking the search. Exit code 1 means nothing was found.
+    const res = spawnSync("git", ["-c", "submodule.recurse=false", "grep", "--no-color", "-lzIF", "--untracked", "-e", name], { cwd: target, encoding: "utf8", windowsHide: true });
+    found.set(name, res.status === 0 || res.status === 1 ? res.stdout.split("\0") : ["something (couldn't search the project)"]);
+  }
+  return found.get(name).filter((rel) => {
+    // docs/raw/ holds sources that must never be edited, so what they mention doesn't matter.
+    if (!rel || rel === MANIFEST_REL || rel.startsWith("docs/raw/") || (uneditedRetired.has(rel) && !keptRetired.has(rel))) return false;
     if (mergedTexts.has(rel)) return mergedTexts.get(rel).includes(name);
     return !kitFiles.includes(rel) || leftAlone.has(rel) || (wikiIsTheirs && rel.startsWith("docs/wiki/"));
   });
+}
+/** Code that uses a retired unit and would break without it. Docs only need updating. */
+const callers = (unit, files) => mentions(path.basename(unit)).filter((rel) => !/\.(md|mdx|txt)$/i.test(rel) && !files.includes(rel));
+// A kept script may call another one, so repeat until no more are kept.
+for (let size = -1; size !== keptRetired.size; ) {
+  size = keptRetired.size;
+  for (const [unit, files] of retired) if (callers(unit, files).length) for (const rel of files) keptRetired.add(rel);
 }
 const outdated = [];
 for (const [unit, files] of retired) {
@@ -397,8 +411,7 @@ for (const [unit, files] of retired) {
   const onDisk = files[0] === unit ? files : fs.readdirSync(dir, { recursive: true }).map((name) => `${unit}/${name.replace(/\\/g, "/")}`).filter((rel) => !inTarget(rel).isDirectory());
   const skillGone = files[0] !== unit && !fs.existsSync(path.join(kit, unit, "SKILL.md"));
   const usedIn = mentions(path.basename(unit));
-  // Code that calls a script would break without it. Docs only need updating.
-  const code = usedIn.filter((rel) => !/\.(md|mdx|txt)$/i.test(rel));
+  const code = callers(unit, files);
   const inUse = code.length > 0 || configTexts.some((text) => text.includes(path.basename(unit)));
   if (inUse || (skillGone && onDisk.some((rel) => !files.includes(rel))) || !files.every(isUnedited)) {
     done.yours.push(`${unit} (no longer part of the kit, but yours is edited or still in use${code.length ? ` by ${code.join(", ")}` : ""})`);

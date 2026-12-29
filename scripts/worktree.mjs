@@ -226,9 +226,18 @@ function isOnlyClaim(branch, tip) {
   return gitOk(["diff", "--quiet", `origin/${trunk}...${tip}`]);
 }
 
-/** Only the clone that took a todo may release it: having a copy of the branch isn't enough. Git drops this note with the branch. */
+/**
+ * Only the clone that took a todo may release it: having a copy of the branch isn't enough. So `take` notes the claim's random key
+ * in this clone, and Git drops the note with the branch. Origin's branch must hold that key too, because an ID can be used again.
+ */
 const claimNote = (branch) => `branch.${branch}.claimed`;
-const isClaimedHere = (branch) => run("git", ["config", "--get", claimNote(branch)], mainRoot).stdout.trim() === branch;
+const notedClaim = (branch) => run("git", ["config", "--get", claimNote(branch)], mainRoot).stdout.trim();
+function isClaimedHere(branch, tip) {
+  const key = notedClaim(branch);
+  if (!key || !tip) return false;
+  download([branch]);
+  return lines(run("git", ["log", "--format=%B", tip, "--not", `origin/${trunk}`], mainRoot).stdout).includes(`Claim: ${key}`);
+}
 
 const claimSubject = (id) => `chore: take ${id}`;
 
@@ -265,14 +274,15 @@ const commands = {
     if (gitOk(["show-ref", "--verify", "--quiet", `refs/heads/${id}`])) {
       const sha = originBranches().get(id);
       if (!sha) fail(`ERROR: this clone has a branch '${id}', but it isn't claimed on origin, so someone else could start it too. Rename that branch or clean it up, then take '${id}' again.`);
-      if (!isClaimedHere(id)) failTaken(sha);
+      if (!isClaimedHere(id, sha)) failTaken(sha);
       fail(`ERROR: this clone has already taken '${id}'. Continue there: ${findWorktree(id) ?? `git checkout ${id}`}`);
     }
     if (inPlace && git(["status", "--porcelain"], here)) fail("ERROR: this folder has uncommitted changes. Commit them first, or leave out --here to get a separate folder.");
     if (!inPlace && fs.existsSync(dir)) fail(`ERROR: ${dir} already exists.`);
 
-    // The random line makes every claim a different commit, even for one person on two computers in the same second.
-    const claim = git(["commit-tree", `origin/${trunk}^{tree}`, "-p", `origin/${trunk}`, "-m", claimSubject(id), "-m", `Claim: ${randomUUID()}`]);
+    // The random key makes every claim a different commit, even for one person on two computers in the same second.
+    const key = randomUUID();
+    const claim = git(["commit-tree", `origin/${trunk}^{tree}`, "-p", `origin/${trunk}`, "-m", claimSubject(id), "-m", `Claim: ${key}`]);
     // The empty lease means "only if this branch doesn't exist". Origin checks that itself, so only one claim can win.
     const pushed = run("git", ["push", `--force-with-lease=refs/heads/${id}:`, "origin", `${claim}:refs/heads/${id}`], mainRoot);
     if (pushed.status !== 0) {
@@ -288,7 +298,7 @@ const commands = {
       const released = gitOk(["push", `--force-with-lease=refs/heads/${id}:${claim}`, "origin", `:refs/heads/${id}`]);
       fail(`ERROR: couldn't start '${id}', and the claim was ${released ? "released" : "NOT released: delete that branch on origin"}.\n${started.stderr.trim()}`);
     }
-    if (!gitOk(["config", claimNote(id), id])) console.error(`WARNING: couldn't record the claim in this clone, so cleanup won't release it.`);
+    if (!gitOk(["config", claimNote(id), key])) console.error(`WARNING: couldn't record the claim in this clone, so cleanup won't release it.`);
     if (!inPlace) linkSkills(dir);
     console.log(`[ok] '${id}' is yours.\nWork in: ${inPlace ? here : dir}`);
   },
@@ -343,10 +353,10 @@ const commands = {
     if (pr.state !== "MERGED") problems.push(`The pull request isn't merged (state: ${pr.state}).`);
     else if (!pr.head) problems.push("Couldn't download the merged pull request to compare it with your branch.");
 
-    const claimed = isClaimedHere(branch);
     const onOrigin = hasOrigin ? run("git", ["ls-remote", "origin", `refs/heads/${branch}`], mainRoot) : null;
-    if (claimed && onOrigin?.status !== 0) fail(`ERROR: couldn't reach origin, so the claim on '${branch}' can't be released. Nothing was deleted.`);
+    if (notedClaim(branch) && onOrigin?.status !== 0) fail(`ERROR: couldn't reach origin, so the claim on '${branch}' can't be released. Nothing was deleted.`);
     const tip = onOrigin?.status === 0 ? onOrigin.stdout.split("\t")[0] : "";
+    const claimed = isClaimedHere(branch, tip);
     const isMerged = pr.state === "MERGED" && pr.head === tip;
     if (tip && claimed && !isMerged) problems.push("This clone has claimed it as a todo. If no work was pushed, the claim is released and anyone can take it.");
 

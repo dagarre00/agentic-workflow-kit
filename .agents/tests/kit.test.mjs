@@ -741,6 +741,7 @@ describe("todo", () => {
     assert.equal(wt(a, "sync").status, 0);
     git(a, "push", "-q", "-u", "--force-with-lease", "origin", "HEAD");
     assert.match(wt(b, "take", "fix/login").stderr, /TAKEN/);
+    assert.match(wt(a, "take", "fix/login").stderr, /Continue there/);
   });
 
   test("giving a todo back frees it, unless work was pushed", () => {
@@ -781,6 +782,18 @@ describe("todo", () => {
     assert.equal(git(origin, "branch", "--list", "feat/pdf"), "");
     assert.equal(wt(b, "take", "feat/pdf").status, 0);
     assert.match(wt(a, "take", "feat/pdf").stderr, /TAKEN/);
+  });
+
+  test("an old claim doesn't count for a newer one with the same ID", () => {
+    const { origin, clones: [a, b, c] } = team(3);
+    assert.equal(wt(a, "take", "feat/pdf").status, 0);
+    git(origin, "branch", "-D", "feat/pdf"); // merged, or freed by a person on GitHub
+    assert.equal(wt(b, "take", "feat/pdf").status, 0);
+    assert.match(wt(a, "take", "feat/pdf").stderr, /TAKEN/);
+    assert.ok(!wt(a, "cleanup", "feat/pdf").stderr.includes("the claim is released"));
+    assert.match(wt(a, "cleanup", "feat/pdf", "--force-abandon").stdout, /Kept origin\/feat\/pdf/);
+    assert.match(wt(c, "take", "feat/pdf").stderr, /TAKEN/);
+    assert.match(wt(b, "take", "feat/pdf").stderr, /Continue there/);
   });
 
   test("a claim counts when origin accepted it but the answer got lost", { skip: isWin && "needs a stand-in for git" }, () => {
@@ -1066,25 +1079,39 @@ describe("installer", () => {
     assert.ok(has(unreadable, ".agents/hooks/context_watchdog.mjs"));
   });
   test("keeps a removed script that the project's code still runs, and lists docs that mention removed files", () => {
-    const text = "// old harvester\n";
-    const hash = `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
+    const old = {
+      "scripts/harvest-debt.mjs": "// old harvester\n",
+      "scripts/harvest-debt.sh": 'exec node "$(dirname "$0")/harvest-debt.mjs"\n',
+      ".agents/skills/exploratory-interview/SKILL.md": "---\nname: exploratory-interview\n---\n",
+    };
+    const hash = (text) => `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
     const project = () => {
       const dir = repo();
-      write(dir, "scripts/harvest-debt.mjs", text);
+      for (const [file, text] of Object.entries(old)) write(dir, file, text);
+      write(dir, "docs/raw/interviews/kickoff/pm.json", '{"schema":"agentic-exploratory-interview/v1"}\n');
       write(dir, "docs/wiki/index.md", "---\ntype: index\nstatus: active\n---\nRun harvest-debt.mjs\n");
-      write(dir, ".agents/kit-manifest.json", JSON.stringify({ schema: 1, files: { "scripts/harvest-debt.mjs": hash } }));
+      write(dir, ".agents/kit-manifest.json", JSON.stringify({ schema: 1, files: Object.fromEntries(Object.entries(old).map(([file, text]) => [file, hash(text)])) }));
       return dir;
     };
     const docsOnly = project();
     const removed = install(docsOnly);
     assert.equal(removed.status, 0, removed.stderr);
-    assert.ok(!fs.existsSync(path.join(docsOnly, "scripts/harvest-debt.mjs")));
+    for (const file of Object.keys(old)) assert.ok(!fs.existsSync(path.join(docsOnly, file)), file);
     assert.match(removed.stdout, /docs still mention[^\n]*\n  harvest-debt\.mjs: docs\/wiki\/index\.md\n/);
 
+    // Git settings of the user must not hide a use.
     const used = project();
+    git(used, "config", "submodule.recurse", "true");
+    git(used, "config", "color.ui", "always");
     write(used, "package.json", '{"scripts":{"debt":"node scripts/harvest-debt.mjs"}}\n');
     assert.match(install(used).stdout, /harvest-debt\.mjs \(no longer part of the kit, .*still in use by package\.json\)/);
     assert.ok(fs.existsSync(path.join(used, "scripts/harvest-debt.mjs")));
+    assert.ok(!fs.existsSync(path.join(used, "scripts/harvest-debt.sh")), "nothing uses the wrapper");
+
+    const wrapped = project();
+    write(wrapped, ".github/workflows/debt.yml", "run: ./scripts/harvest-debt.sh\n");
+    assert.equal(install(wrapped).status, 0);
+    for (const file of ["scripts/harvest-debt.sh", "scripts/harvest-debt.mjs"]) assert.ok(fs.existsSync(path.join(wrapped, file)), `${file} is still used`);
   });
   test("updates the kit's rules inside a project's own AGENTS.md, and says when it can't", () => {
     const first = git(kit, "rev-list", "--max-parents=0", "HEAD").split(/\r?\n/)[0];
