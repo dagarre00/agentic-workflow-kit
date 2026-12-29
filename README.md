@@ -32,7 +32,7 @@ It adds missing files, updates kit files you haven't edited, replaces the kit's 
 ./scripts/init-workflow.sh        # macOS, Linux, Git Bash
 .\scripts\init-workflow.ps1       # Windows PowerShell, no admin rights needed
 ```
-This turns on the Git hooks, links the skills for Claude Code and tests each layer. Then:
+This turns on the Git hooks, links the skills for Claude Code and tests each layer. On Windows, run it again after you add a skill or change a skill's description. Then:
 - **Antigravity:** open the folder and choose to trust it. Project hooks don't load until you do.
 - **Codex:** run `/hooks` once and trust `.codex/hooks.json`.
 

@@ -162,10 +162,11 @@ const skillsDir = inRoot(".agents", "skills");
 const skills = fs.existsSync(skillsDir)
   ? fs.readdirSync(skillsDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)
   : [];
+const frontmatter = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n").split("\n---\n")[0];
 const broken = skills.filter((name) => {
   const file = path.join(skillsDir, name, "SKILL.md");
   const linked = inRoot(".claude", "skills", name, "SKILL.md");
-  return !fs.existsSync(file) || !fs.existsSync(linked) || !new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`).test(fs.readFileSync(file, "utf8"));
+  return !fs.existsSync(file) || !fs.existsSync(linked) || !new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`).test(fs.readFileSync(file, "utf8")) || frontmatter(file) !== frontmatter(linked);
 });
 check(skills.length > 0 && !broken.length, `Every tool can load the ${skills.length} skills${broken.length ? ` (broken: ${broken.join(", ")})` : ""}`, "Run: node scripts/init-workflow.mjs");
 const scripts = ["init-workflow", "protect-main", "review-gate", "run-quiet", "scan-secrets", "wiki-lint", "worktree", "lib/link-skills", "lib/todo"];

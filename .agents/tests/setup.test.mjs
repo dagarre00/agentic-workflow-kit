@@ -98,6 +98,48 @@ describe("setup and doctor", () => {
     assert.ok(fs.existsSync(path.join(dir, ".claude/skills/pr-reviewer/SKILL.md")));
   });
 
+  // On Windows, Git follows an ignored junction and deletes the files behind it.
+  test("switching to a branch that tracks the skills link keeps the files in .agents/skills", () => {
+    const dir = installed();
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "kit");
+    git(dir, "checkout", "-qb", "tracks");
+    const blob = run("git", ["hash-object", "-w", "--stdin"], dir, { input: "../.agents/skills" }).stdout.trim();
+    git(dir, "update-index", "--add", "--cacheinfo", `120000,${blob},.claude/skills`);
+    git(dir, "commit", "-qm", "track the link");
+    git(dir, "update-index", "--force-remove", ".claude/skills");
+    git(dir, "symbolic-ref", "HEAD", "refs/heads/main");
+    // What setup used to leave behind.
+    fs.symlinkSync(path.join(dir, ".agents/skills"), path.join(dir, ".claude/skills"), "junction");
+    fs.appendFileSync(path.join(dir, ".git/info/exclude"), ".claude/skills\n");
+
+    for (let i = 0; i < 2; i++) assert.equal(inProject(dir, "init-workflow.mjs").status, 0, "setup can run again");
+    assert.equal(git(dir, "status", "--porcelain"), "");
+    const skill = path.join(dir, ".agents/skills/pr-reviewer/SKILL.md");
+    fs.appendFileSync(skill, "unsaved\n");
+    write(dir, ".agents/skills/mine/SKILL.md", "---\nname: mine\n---\n");
+    run("git", ["checkout", "-q", "tracks"], dir);
+    assert.match(fs.readFileSync(skill, "utf8"), /unsaved/);
+    assert.ok(fs.existsSync(path.join(dir, ".agents/skills/mine/SKILL.md")));
+  });
+
+  test("on Windows, untracked skills are pointer files that follow the real ones", { skip: !isWin && "other systems use links" }, () => {
+    const dir = installed();
+    write(dir, ".claude/skills/own/SKILL.md", "---\nname: own\n---\n");
+    write(dir, ".agents/skills/extra/SKILL.md", "---\nname: extra\ndescription: one\n---\nbody\n");
+    const pointer = () => fs.readFileSync(path.join(dir, ".claude/skills/extra/SKILL.md"), "utf8");
+    assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
+    assert.match(pointer(), /description: one\n---\n[\s\S]*\.agents\/skills\/extra\/SKILL\.md/);
+    assert.doesNotMatch(git(dir, "status", "--porcelain", "-uall"), /\.claude\/skills\/(?!own\/)/);
+    write(dir, ".agents/skills/extra/SKILL.md", "---\nname: extra\ndescription: two\n---\nbody\n");
+    assert.equal(inProject(dir, "doctor.mjs").status, 1, "an outdated description must fail");
+    assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
+    assert.match(pointer(), /description: two/);
+    remove(dir, ".agents/skills/extra");
+    assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
+    assert.deepEqual(fs.readdirSync(path.join(dir, ".claude/skills")).filter((n) => ["extra", "own"].includes(n)), ["own"]);
+  });
+
   test("doctor warns when template kit-only block remains outside the kit repo", () => {
     const dir = installed();
     assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
