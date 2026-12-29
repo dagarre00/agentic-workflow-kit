@@ -111,6 +111,7 @@ for (const md of wikiFiles) {
       errors.push(`${relFromRoot}: invalid status '${fm.status}' (use ${[...VALID_STATUSES].join(", ")}).`);
     }
     for (const src of [...parseSources(fm.sources), ...(fm.sourceList ?? [])]) {
+      if (!src.trim()) continue; // a blank source would count as all of docs/
       if (src.includes("...") || /^(https?:|mailto:)/.test(src)) continue;
       const found = [path.resolve(docsDir, src), path.resolve(root, src)].find((p) => fs.existsSync(p));
       if (found) {

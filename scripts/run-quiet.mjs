@@ -14,6 +14,7 @@ const TAIL_LINES = 30;
 const FAILURE_LINES = 15;
 const READ_LIMIT = 20 * 1024 * 1024;
 const KEEP_LOGS = 50;
+const DAY = 24 * 60 * 60 * 1000;
 const FAILURE_RE =
   /\b(?:FAIL(?:ED|URE)?|ERROR|AssertionError|panicked|Traceback|error TS\d+)\b|\b\w*Error:(?!\/)|\berror(?:\[[\w-]+\])?:|^\s*(?:✖|✗|✕|×|not ok\b)/;
 
@@ -28,10 +29,12 @@ const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8
 const repoRoot = top.status === 0 ? top.stdout.trim() : process.cwd();
 const logDir = path.join(repoRoot, ".tmp", "logs");
 fs.mkdirSync(logDir, { recursive: true });
-const oldLogs = fs.readdirSync(logDir).filter((name) => name.endsWith(".log")).map((name) => path.join(logDir, name));
-const modified = (file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-for (const file of oldLogs.map((f) => [modified(f), f]).sort(([a], [b]) => b - a).slice(KEEP_LOGS - 1).map(([, f]) => f)) {
-  try { fs.rmSync(file, { force: true }); } catch {} // Windows can't delete a log that another run is still writing
+const oldLogs = fs.readdirSync(logDir).filter((name) => name.endsWith(".log")).map((name) => path.join(logDir, name))
+  .map((file) => ({ file, modified: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity }))
+  .sort((a, b) => b.modified - a.modified);
+for (const { file, modified } of oldLogs.slice(KEEP_LOGS - 1)) {
+  if (Date.now() - modified < DAY) continue; // another run may still be writing it
+  try { fs.rmSync(file, { force: true }); } catch {}
 }
 const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 17);
 const logFile = path.join(logDir, `${label.replace(/[^A-Za-z0-9._-]+/g, "-")}-${stamp}-${process.pid}.log`);

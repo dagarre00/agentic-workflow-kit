@@ -24,7 +24,7 @@ From a clone of this kit:
 node scripts/install.mjs /path/to/project --dry-run   # shows what it would do
 node scripts/install.mjs /path/to/project
 ```
-It adds missing files, updates kit files you haven't edited, replaces the kit's own hook entries in place, and merges into `AGENTS.md`, `CLAUDE.md`, `.gitignore`, `.gitattributes` and the tools' settings. Customized files are left alone and listed. An upgrade also removes kit files that no longer exist, if you never edited them, and doesn't touch your `docs/wiki/`. For reviewed secret-check false positives, add a comment containing `secret-guard: allow` on that line.
+It adds missing files, updates kit files you haven't edited, replaces the kit's own hook entries in place, and merges into `AGENTS.md`, `CLAUDE.md`, `.gitignore`, `.gitattributes` and the tools' settings. Customized files are left alone and listed. An upgrade also removes scripts, hooks and skills the kit no longer has, unless you edited them or your code still uses them. It doesn't touch your `docs/wiki/`, and lists any docs that mention something it removed. For reviewed secret-check false positives, add a comment containing `secret-guard: allow` on that line.
 
 ### In every clone
 ```bash

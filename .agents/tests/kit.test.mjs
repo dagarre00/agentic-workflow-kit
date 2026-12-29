@@ -421,15 +421,21 @@ describe("run-quiet", () => {
     }
     assert.ok(res.stdout.length < 8000, `${res.stdout.length} characters`);
   });
-  test("old logs are deleted, and other files are left alone", () => {
+  test("old logs are deleted, and recent ones and other files are left alone", () => {
     const dir = repo();
+    const names = () => fs.readdirSync(path.join(dir, ".tmp/logs"));
+    const quiet = () => node("scripts/run-quiet.mjs", ["new", "--", process.execPath, "-e", ""], dir);
+    for (let i = 0; i < 60; i++) write(dir, `.tmp/logs/recent-${i}.log`, "x");
+    quiet();
+    assert.equal(names().length, 61, "another run may still be writing a recent log");
+    fs.rmSync(path.join(dir, ".tmp"), { recursive: true });
     for (let i = 0; i < 60; i++) {
       write(dir, `.tmp/logs/old-${i}.log`, "x");
       fs.utimesSync(path.join(dir, `.tmp/logs/old-${i}.log`), 1000 + i, 1000 + i);
     }
     write(dir, ".tmp/logs/notes.txt", "mine\n");
-    node("scripts/run-quiet.mjs", ["new", "--", process.execPath, "-e", ""], dir);
-    const left = fs.readdirSync(path.join(dir, ".tmp/logs"));
+    quiet();
+    const left = names();
     assert.equal(left.filter((name) => name.endsWith(".log")).length, 50);
     assert.ok(left.includes("old-59.log") && !left.includes("old-10.log") && left.includes("notes.txt") && left.some((name) => name.startsWith("new-")));
   });
@@ -585,6 +591,23 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
     assert.match(res.stderr, /current folder is inside/);
     assert.ok(fs.existsSync(folder));
   });
+  test("keeps new work on origin when a merged branch name is used again", () => {
+    const p = project();
+    branch(p, "fix/login");
+    // Someone else reuses the name after the merge and pushes work.
+    const other = `${p.dir}-other`;
+    git(temp, "clone", "-q", p.origin, other);
+    git(other, "checkout", "-q", "--no-track", "-b", "fix/login", "origin/main");
+    write(other, "new.txt", "new work\n");
+    git(other, "add", "new.txt");
+    git(other, "commit", "-qm", "new work");
+    git(other, "push", "-q", "--force", "origin", "fix/login");
+    const res = wt(p.dir, ["cleanup", "fix/login"], MERGED);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Kept origin\/fix\/login, because it isn't the version that was merged/);
+    assert.equal(git(p.origin, "log", "-1", "--format=%s", "fix/login"), "new work");
+    assert.equal(git(p.dir, "branch", "--list", "fix/login"), "", "the merged local branch is still cleaned up");
+  });
   test("stops when the pull request isn't merged, or gh gives no answer", () => {
     const p = project();
     const folder = branch(p, "feat/c");
@@ -610,7 +633,7 @@ describe("worktree", { skip: isWin && "needs a stand-in for gh" }, () => {
 });
 
 describe("todo", () => {
-  const LIST = "# Todo\n```markdown\n- [ ] `feat/example`: not real\n```\n- [ ] `feat/pdf`: Export PDF\n- [ ] `fix/login`: Fix login\n- [x] `feat/done`: Done\n";
+  const LIST = "# Todo\n```markdown\n- [ ] `feat/example`: not real\n```\n- [ ] `feat/pdf`: Export PDF\n- [ ] `fix/login`: Fix login\n- [ ] `T-001` Old style\n- [x] `feat/done`: Done\n";
   /** One origin and several clones, as on different people's computers. */
   function team(size) {
     const seed = repo();
@@ -649,6 +672,7 @@ describe("todo", () => {
     const listed = wt(clones[0], "todo").stdout;
     assert.match(listed, /\[taken: test, .*\] feat\/pdf/);
     assert.match(listed, /\[free\] fix\/login/);
+    assert.match(listed, /\[no ID, so it can't be taken\] `T-001` Old style/);
     assert.ok(!/feat\/(example|done)/.test(listed));
   });
 
@@ -724,11 +748,21 @@ describe("todo", () => {
     assert.equal(wt(a, "take", "feat/pdf").status, 0);
     wt(b, "cleanup", "feat/pdf", "--force-abandon");
     assert.match(wt(b, "take", "feat/pdf").stderr, /TAKEN/, "another computer can't release it");
-    assert.equal(wt(a, "cleanup", "feat/pdf").status, 1, "asks before giving it back");
+    git(b, "fetch", "-q", "origin", "feat/pdf:feat/pdf");
+    assert.match(wt(b, "take", "feat/pdf").stderr, /TAKEN/, "a copy of the branch isn't a claim");
+    assert.match(wt(b, "cleanup", "feat/pdf", "--force-abandon").stdout, /Kept origin\/feat\/pdf/, "and can't release it either");
+    assert.match(wt(a, "take", "feat/pdf").stderr, /already taken 'feat\/pdf'\. Continue there/);
+    const asked = wt(a, "cleanup", "feat/pdf");
+    assert.equal(asked.status, 1, "asks before giving it back");
+    assert.match(asked.stderr, /the claim is released and anyone can take it/);
+    git(a, "remote", "set-url", "origin", path.join(temp, "gone.git"));
+    assert.match(wt(a, "cleanup", "feat/pdf", "--force-abandon").stderr, /couldn't reach origin.*Nothing was deleted/);
+    git(a, "remote", "set-url", "origin", origin);
     git(origin, "config", "receive.denyDeletes", "true");
     assert.match(wt(a, "cleanup", "feat/pdf", "--force-abandon").stdout, /stays taken until a person deletes/);
     git(origin, "config", "receive.denyDeletes", "false");
-    git(a, "fetch", "-q", "origin", "feat/pdf:feat/pdf");
+    git(origin, "branch", "-D", "feat/pdf");
+    assert.equal(wt(a, "take", "feat/pdf").status, 0);
     assert.match(wt(a, "cleanup", "feat/pdf", "--force-abandon").stdout, /Released/);
     assert.equal(wt(b, "take", "feat/pdf").status, 0);
     const folder = path.join(b, ".worktrees/feat-pdf");
@@ -738,6 +772,27 @@ describe("todo", () => {
     git(folder, "push", "-q", "origin", "HEAD");
     assert.match(wt(b, "cleanup", "feat/pdf", "--force-abandon").stdout, /Kept origin\/feat\/pdf/);
     assert.match(wt(a, "take", "feat/pdf").stderr, /TAKEN/);
+  });
+
+  test("a local branch that was never claimed doesn't count as a claim", () => {
+    const { origin, clones: [a, b] } = team(2);
+    assert.equal(wt(a, "new", "feat/pdf").status, 0);
+    assert.match(wt(a, "take", "feat/pdf").stderr, /isn't claimed on origin/);
+    assert.equal(git(origin, "branch", "--list", "feat/pdf"), "");
+    assert.equal(wt(b, "take", "feat/pdf").status, 0);
+    assert.match(wt(a, "take", "feat/pdf").stderr, /TAKEN/);
+  });
+
+  test("a claim counts when origin accepted it but the answer got lost", { skip: isWin && "needs a stand-in for git" }, () => {
+    const { clones: [a, b] } = team(2);
+    const real = run("which", ["git"]).stdout.trim();
+    const bin = path.join(temp, "lossy-bin");
+    write(bin, "git", `#!/bin/sh\n"${real}" "$@"\nstatus=$?\n[ "$1" = push ] && exit 1\nexit $status\n`);
+    fs.chmodSync(path.join(bin, "git"), 0o755);
+    const env = { ...ENV, PATH: `${bin}${path.delimiter}${ENV.PATH}` };
+    const res = node("scripts/worktree.mjs", ["take", "feat/pdf"], a, { env });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(node("scripts/worktree.mjs", ["take", "feat/pdf"], b, { env }).stderr, /TAKEN/);
   });
 
   // Runs on Windows too, where these links are junctions and Git doesn't delete them safely.
@@ -1010,6 +1065,59 @@ describe("installer", () => {
     assert.equal(install(unreadable).status, 0);
     assert.ok(has(unreadable, ".agents/hooks/context_watchdog.mjs"));
   });
+  test("keeps a removed script that the project's code still runs, and lists docs that mention removed files", () => {
+    const text = "// old harvester\n";
+    const hash = `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
+    const project = () => {
+      const dir = repo();
+      write(dir, "scripts/harvest-debt.mjs", text);
+      write(dir, "docs/wiki/index.md", "---\ntype: index\nstatus: active\n---\nRun harvest-debt.mjs\n");
+      write(dir, ".agents/kit-manifest.json", JSON.stringify({ schema: 1, files: { "scripts/harvest-debt.mjs": hash } }));
+      return dir;
+    };
+    const docsOnly = project();
+    const removed = install(docsOnly);
+    assert.equal(removed.status, 0, removed.stderr);
+    assert.ok(!fs.existsSync(path.join(docsOnly, "scripts/harvest-debt.mjs")));
+    assert.match(removed.stdout, /docs still mention[^\n]*\n  harvest-debt\.mjs: docs\/wiki\/index\.md\n/);
+
+    const used = project();
+    write(used, "package.json", '{"scripts":{"debt":"node scripts/harvest-debt.mjs"}}\n');
+    assert.match(install(used).stdout, /harvest-debt\.mjs \(no longer part of the kit, .*still in use by package\.json\)/);
+    assert.ok(fs.existsSync(path.join(used, "scripts/harvest-debt.mjs")));
+  });
+  test("updates the kit's rules inside a project's own AGENTS.md, and says when it can't", () => {
+    const first = git(kit, "rev-list", "--max-parents=0", "HEAD").split(/\r?\n/)[0];
+    const past = git(kit, "show", `${first}:AGENTS.md`);
+    const [start, end] = ["<!-- agentic-workflow-kit:start -->", "<!-- agentic-workflow-kit:end -->"];
+    const upgrade = (agents) => {
+      const dir = repo();
+      write(dir, "AGENTS.md", agents);
+      const res = install(dir);
+      assert.equal(res.status, 0, res.stderr);
+      return { text: fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), out: res.stdout, again: () => install(dir) && fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8") };
+    };
+    const mixed = upgrade(`# Mine\n\n${start}\n${past}\n${end}\n\n# Also mine\n`);
+    assert.ok(mixed.text.startsWith(`# Mine\n\n${start}\n`) && mixed.text.endsWith(`\n${end}\n\n# Also mine\n`));
+    assert.match(mixed.text, /worktree\.mjs take <id>/);
+    assert.equal(mixed.again(), mixed.text);
+    const crlf = upgrade(`# Mine\n\n${start}\n${past}\n${end}\n`.replace(/\n/g, "\r\n")).text;
+    assert.ok(/take <id>/.test(crlf) && !/[^\r]\n/.test(crlf), "keeps Windows line endings");
+    assert.match(upgrade(`${past}\n`).text, /worktree\.mjs take <id>/, "an unedited file from before the manifest");
+    const edited = `# Mine\n\n${start}\n${past}\nMy change\n${end}\n`;
+    const kept = upgrade(edited);
+    assert.equal(kept.text, edited);
+    assert.match(kept.out, /Left alone[\s\S]*AGENTS\.md \(its kit rules are edited or old/);
+  });
+  test("keeps values in Antigravity's hooks.json that aren't hook groups", () => {
+    const dir = repo();
+    const mine = { description: "Team hooks", version: 1, flags: ["a"], off: null };
+    write(dir, ".agents/hooks.json", JSON.stringify(mine));
+    assert.equal(install(dir).status, 0);
+    const { "workflow-guard": guard, ...rest } = JSON.parse(fs.readFileSync(path.join(dir, ".agents/hooks.json"), "utf8"));
+    assert.ok(guard);
+    assert.deepEqual(rest, mine);
+  });
   test("does not write through CLAUDE.md symlink to AGENTS.md and doctor accepts symlink", { skip: isWin && "symlink needs dev mode" }, () => {
     const dir = repo();
     write(dir, "AGENTS.md", "# Project rules\n");
@@ -1175,7 +1283,7 @@ describe("wiki-lint", () => {
   test("lists raw files that no page cites, for inline, multi-line and folder sources", () => {
     const dir = repo();
     write(dir, "docs/wiki/index.md", page("[b](./b.md)\n", 'sources: ["raw/specs/one, two.md", raw/specs/plain.md]\n'));
-    write(dir, "docs/wiki/b.md", page("", 'sources:\n  - "raw/specs/listed.md"\n  - raw/interviews/kickoff/\ntags:\n  - not-a-source\n'));
+    write(dir, "docs/wiki/b.md", page("", 'sources:\n  - "raw/specs/listed.md"\n  - raw/interviews/kickoff/\n  - ""\ntags:\n  - not-a-source\n'));
     for (const f of ["README.md", "specs/.gitkeep", "specs/one, two.md", "specs/plain.md", "specs/listed.md", "interviews/kickoff/pm.json", "interviews/kickoff.html", "specs/new.md", "interviews/kickoff-2/pm.json"]) {
       write(dir, `docs/raw/${f}`, "x\n");
     }

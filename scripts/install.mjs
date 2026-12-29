@@ -219,8 +219,9 @@ function mergeAgyHooks(theirsText, oursText) {
     delete base["workflow-guard-and-rtk"];
   }
   for (const [name, entry] of Object.entries(base)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const rest = withoutReminder(entry);
-    if (Object.keys(rest).length === Object.keys(entry ?? {}).length) base[name] = rest;
+    if (Object.keys(rest).length === Object.keys(entry).length) base[name] = rest;
     else if (Object.keys(rest).some((key) => key !== "enabled")) base[name] = rest;
     else delete base[name];
   }
@@ -270,10 +271,22 @@ function mergeGitignore(theirs) {
   return missing.length ? append(theirs, `# agentic-workflow-kit\n${missing.join("\n")}`) : theirs;
 }
 
+/** True when `text` is the AGENTS.md of some earlier kit version, unedited. */
+function isPastAgentsMd(text) {
+  return [...(kitHistory.get("AGENTS.md") ?? [])].some((sha) => {
+    const past = spawnSync("git", ["cat-file", "blob", sha], { cwd: kit, encoding: "utf8", windowsHide: true });
+    return past.status === 0 && [normalizeEol(past.stdout), stripKitOnly(past.stdout)].some((old) => old.trim() === normalizeEol(text).trim());
+  });
+}
+
 function mergeAgentsMd(theirs, ours) {
   const cleanOurs = stripKitOnly(ours);
-  if (prevManifest?.files?.["AGENTS.md"] && prevManifest.files["AGENTS.md"] === hashText(theirs)) {
-    return cleanOurs;
+  if (prevManifest?.files?.["AGENTS.md"] === hashText(theirs) || isPastAgentsMd(theirs)) return cleanOurs;
+  const [from, to] = [theirs.indexOf(START), theirs.indexOf(END)];
+  const block = from >= 0 && to > from ? theirs.slice(from + START.length, to) : "";
+  if (block && isPastAgentsMd(block)) {
+    const fresh = `\n${cleanOurs.trim()}\n`;
+    return theirs.slice(0, from + START.length) + (theirs.includes("\r\n") ? fresh.replace(/\n/g, "\r\n") : fresh) + theirs.slice(to);
   }
   if (theirs.includes(START) || theirs.includes("node scripts/run-quiet.mjs")) return theirs;
   return append(theirs, `${START}\n${cleanOurs.trim()}\n${END}`);
@@ -293,6 +306,7 @@ const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|\.agents\/kit-manifest\.js
 
 const kitFiles = listed.stdout.split("\0").filter((f) => f && !SKIP.test(f) && fs.existsSync(path.join(kit, f)));
 const configTexts = [];
+const mergedTexts = new Map();
 for (const rel of kitFiles) {
   if (wikiIsTheirs && rel.startsWith("docs/wiki/")) continue;
   const from = path.join(kit, rel);
@@ -331,7 +345,10 @@ for (const rel of kitFiles) {
     try {
       const merged = MERGERS[rel](read(to), read(from));
       configTexts.push(merged);
-      if (merged === read(to)) done.unchanged.push(rel);
+      mergedTexts.set(rel, merged);
+      if (rel === "AGENTS.md" && !normalizeEol(merged).includes(stripKitOnly(read(from)).trim())) {
+        done.yours.push(`${rel} (its kit rules are edited or old, so compare them with the kit's)`);
+      } else if (merged === read(to)) done.unchanged.push(rel);
       else {
         write(rel, merged);
         if (normalizeEol(merged) === normalizeEol(installedBuf.toString("utf8"))) {
@@ -363,13 +380,28 @@ for (const rel of new Set([...Object.keys(prevManifest?.files ?? {}), ...kitHist
   const unit = /^\.agents\/skills\/[^/]+/.exec(rel)?.[0] ?? rel;
   retired.set(unit, [...(retired.get(unit) ?? []), rel]);
 }
+const uneditedRetired = new Set([...retired.values()].flat().filter(isUnedited));
+const leftAlone = new Set(done.yours.map((entry) => entry.split(" ")[0]));
+/** The project's own files that mention `name`. Kit files don't count, because this run has replaced or will remove them. */
+function mentions(name) {
+  const res = spawnSync("git", ["grep", "-lzIF", "--untracked", "-e", name], { cwd: target, encoding: "utf8", windowsHide: true });
+  return (res.stdout ?? "").split("\0").filter((rel) => {
+    if (!rel || rel === MANIFEST_REL || uneditedRetired.has(rel)) return false;
+    if (mergedTexts.has(rel)) return mergedTexts.get(rel).includes(name);
+    return !kitFiles.includes(rel) || leftAlone.has(rel) || (wikiIsTheirs && rel.startsWith("docs/wiki/"));
+  });
+}
+const outdated = [];
 for (const [unit, files] of retired) {
   const dir = path.join(target, unit);
   const onDisk = files[0] === unit ? files : fs.readdirSync(dir, { recursive: true }).map((name) => `${unit}/${name.replace(/\\/g, "/")}`).filter((rel) => !inTarget(rel).isDirectory());
   const skillGone = files[0] !== unit && !fs.existsSync(path.join(kit, unit, "SKILL.md"));
-  const inUse = configTexts.some((text) => text.includes(path.basename(unit)));
+  const usedIn = mentions(path.basename(unit));
+  // Code that calls a script would break without it. Docs only need updating.
+  const code = usedIn.filter((rel) => !/\.(md|mdx|txt)$/i.test(rel));
+  const inUse = code.length > 0 || configTexts.some((text) => text.includes(path.basename(unit)));
   if (inUse || (skillGone && onDisk.some((rel) => !files.includes(rel))) || !files.every(isUnedited)) {
-    done.yours.push(`${unit} (no longer part of the kit, but yours is edited or still in use)`);
+    done.yours.push(`${unit} (no longer part of the kit, but yours is edited or still in use${code.length ? ` by ${code.join(", ")}` : ""})`);
     continue;
   }
   if (!dryRun) {
@@ -378,6 +410,7 @@ for (const [unit, files] of retired) {
   }
   for (const rel of files) delete nextManifestFiles[rel];
   done.removed.push(unit);
+  if (usedIn.length) outdated.push(`${path.basename(unit)}: ${usedIn.join(", ")}`);
 }
 
 const sortedFiles = Object.fromEntries(Object.entries(nextManifestFiles).sort(([a], [b]) => a.localeCompare(b)));
@@ -392,6 +425,7 @@ parts.push(`Already there: ${done.unchanged.length}.`);
 console.log(parts.join(" "));
 if (done.merged.length) console.log(`${dryRun ? "Would merge into" : "Merged into"}: ${done.merged.join(", ")}`);
 if (done.removed.length) console.log(`${dryRun ? "Would remove" : "Removed"} (no longer part of the kit): ${done.removed.join(", ")}`);
+if (outdated.length) console.log(`Your docs still mention what was removed, so update them:\n  ${outdated.join("\n  ")}`);
 if (done.yours.length) {
   console.log(`Left alone because yours is different (compare with ${kit}):`);
   for (const f of done.yours) console.log(`  ${f}`);

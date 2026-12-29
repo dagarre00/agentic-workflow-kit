@@ -203,7 +203,7 @@ function sharedTodos() {
   if (!hasOrigin) fail("ERROR: todos are claimed on origin, and this repository has no origin.");
   if (!gitOk(["fetch", "origin", trunk])) fail("ERROR: couldn't reach origin, so there is no way to tell what is taken. Nothing was claimed.");
   const file = run("git", ["show", `origin/${trunk}:${TODO_FILE}`], mainRoot);
-  return file.status === 0 ? parseTodos(file.stdout).filter((todo) => todo.id) : null;
+  return file.status === 0 ? parseTodos(file.stdout) : null;
 }
 
 /** Branch names on origin that could be todos, with their commits. */
@@ -220,12 +220,15 @@ function download(branches) {
 /** Who last worked on a downloaded commit, and when. */
 const holder = (sha) => run("git", ["log", "-1", "--format=%an, %ar", sha], mainRoot).stdout.trim() || "unknown";
 
-/** True when the branch on origin changes no files, so it is only a claim. */
-function isOnlyClaim(branch) {
+/** True when the commit `tip` of the branch on origin changes no files, so it is only a claim. */
+function isOnlyClaim(branch, tip) {
   if (!gitOk(["fetch", "origin", trunk]) || !gitOk(["fetch", "origin", `refs/heads/${branch}`])) return false;
-  const tip = git(["rev-parse", "FETCH_HEAD"]);
   return gitOk(["diff", "--quiet", `origin/${trunk}...${tip}`]);
 }
+
+/** Only the clone that took a todo may release it: having a copy of the branch isn't enough. Git drops this note with the branch. */
+const claimNote = (branch) => `branch.${branch}.claimed`;
+const isClaimedHere = (branch) => run("git", ["config", "--get", claimNote(branch)], mainRoot).stdout.trim() === branch;
 
 const claimSubject = (id) => `chore: take ${id}`;
 
@@ -235,7 +238,7 @@ const commands = {
     if (!todos.length) console.log(`No todos in ${TODO_FILE} on ${trunk}.`);
     const branches = originBranches();
     download([...branches.keys()]);
-    for (const { id, text } of todos) console.log(`${branches.has(id) ? `[taken: ${holder(branches.get(id))}]` : "[free]"} ${id}: ${text}`);
+    for (const { id, text } of todos) console.log(!id ? `[no ID, so it can't be taken] ${text}` : `${branches.has(id) ? `[taken: ${holder(branches.get(id))}]` : "[free]"} ${id}: ${text}`);
     // Work claimed with --new. Other branches aren't claims, so they aren't listed.
     const listed = new Set(todos.map((todo) => todo.id));
     for (const [id, sha] of branches) {
@@ -255,7 +258,16 @@ const commands = {
     }
     const dir = folderFor(id);
     // Check everything that could stop the branch from starting before claiming it.
-    if (gitOk(["show-ref", "--verify", "--quiet", `refs/heads/${id}`])) fail(`ERROR: this clone already has a branch '${id}'. Continue there: ${findWorktree(id) ?? `git checkout ${id}`}`);
+    const failTaken = (sha) => {
+      download([id]);
+      fail(`TAKEN: '${id}' (${holder(sha)}). Pick another one: node scripts/worktree.mjs todo`);
+    };
+    if (gitOk(["show-ref", "--verify", "--quiet", `refs/heads/${id}`])) {
+      const sha = originBranches().get(id);
+      if (!sha) fail(`ERROR: this clone has a branch '${id}', but it isn't claimed on origin, so someone else could start it too. Rename that branch or clean it up, then take '${id}' again.`);
+      if (!isClaimedHere(id)) failTaken(sha);
+      fail(`ERROR: this clone has already taken '${id}'. Continue there: ${findWorktree(id) ?? `git checkout ${id}`}`);
+    }
     if (inPlace && git(["status", "--porcelain"], here)) fail("ERROR: this folder has uncommitted changes. Commit them first, or leave out --here to get a separate folder.");
     if (!inPlace && fs.existsSync(dir)) fail(`ERROR: ${dir} already exists.`);
 
@@ -265,9 +277,9 @@ const commands = {
     const pushed = run("git", ["push", `--force-with-lease=refs/heads/${id}:`, "origin", `${claim}:refs/heads/${id}`], mainRoot);
     if (pushed.status !== 0) {
       const sha = originBranches().get(id);
-      if (sha) download([id]);
-      if (sha) fail(`TAKEN: '${id}' (${holder(sha)}). Pick another one: node scripts/worktree.mjs todo`);
-      fail(`ERROR: couldn't claim '${id}'.\n${pushed.stderr.trim()}`);
+      if (!sha) fail(`ERROR: couldn't claim '${id}'.\n${pushed.stderr.trim()}`);
+      // If it is our own commit, origin accepted the claim and only the answer got lost.
+      if (sha !== claim) failTaken(sha);
     }
 
     const start = inPlace ? ["checkout", "--no-track", "-b", id, claim] : ["worktree", "add", "--no-track", "-b", id, dir, claim];
@@ -276,6 +288,7 @@ const commands = {
       const released = gitOk(["push", `--force-with-lease=refs/heads/${id}:${claim}`, "origin", `:refs/heads/${id}`]);
       fail(`ERROR: couldn't start '${id}', and the claim was ${released ? "released" : "NOT released: delete that branch on origin"}.\n${started.stderr.trim()}`);
     }
+    if (!gitOk(["config", claimNote(id), id])) console.error(`WARNING: couldn't record the claim in this clone, so cleanup won't release it.`);
     if (!inPlace) linkSkills(dir);
     console.log(`[ok] '${id}' is yours.\nWork in: ${inPlace ? here : dir}`);
   },
@@ -330,6 +343,13 @@ const commands = {
     if (pr.state !== "MERGED") problems.push(`The pull request isn't merged (state: ${pr.state}).`);
     else if (!pr.head) problems.push("Couldn't download the merged pull request to compare it with your branch.");
 
+    const claimed = isClaimedHere(branch);
+    const onOrigin = hasOrigin ? run("git", ["ls-remote", "origin", `refs/heads/${branch}`], mainRoot) : null;
+    if (claimed && onOrigin?.status !== 0) fail(`ERROR: couldn't reach origin, so the claim on '${branch}' can't be released. Nothing was deleted.`);
+    const tip = onOrigin?.status === 0 ? onOrigin.stdout.split("\t")[0] : "";
+    const isMerged = pr.state === "MERGED" && pr.head === tip;
+    if (tip && claimed && !isMerged) problems.push("This clone has claimed it as a todo. If no work was pushed, the claim is released and anyone can take it.");
+
     const files = dir ? unsavedFiles(dir) : [];
     if (files.length) problems.push(`Files not committed:\n    ${files.join("\n    ")}`);
 
@@ -350,13 +370,14 @@ const commands = {
     if (dir && process.platform === "win32") unlinkJunctions(dir);
     if (dir) git(["worktree", "remove", ...(abandon ? ["--force"] : []), dir]);
     if (exists) git(["branch", "-D", branch]);
-    if (hasOrigin && gitOk(["ls-remote", "--exit-code", "--heads", "origin", branch])) {
-      // Only the clone that has the branch may release it: another person's work may not be pushed yet.
-      if (abandon && exists && pr.state === "NOT FOUND" && isOnlyClaim(branch)) {
-        const released = gitOk(["push", `--force-with-lease=refs/heads/${branch}:${git(["rev-parse", "FETCH_HEAD"])}`, "origin", `:refs/heads/${branch}`]);
-        console.log(released ? `Released '${branch}'. It had no work on origin, so anyone can take it again.` : `WARNING: origin refused to delete '${branch}', so it stays taken until a person deletes that branch on GitHub.`);
-      } else if (pr.state !== "MERGED") console.log(`Kept origin/${branch}, because its pull request isn't merged. A todo with this ID stays taken until that branch is deleted.`);
-      else if (!gitOk(["push", "origin", "--delete", branch])) console.error(`WARNING: couldn't delete origin/${branch}.`);
+    if (tip) {
+      // A merged ID can be used again, so `tip` may be someone's new work. The lease makes origin refuse if it changed after we looked.
+      const deleteTip = () => gitOk(["push", `--force-with-lease=refs/heads/${branch}:${tip}`, "origin", `:refs/heads/${branch}`]);
+      if (isMerged) {
+        if (!deleteTip()) console.error(`WARNING: couldn't delete origin/${branch}.`);
+      } else if (abandon && claimed && pr.state !== "OPEN" && isOnlyClaim(branch, tip)) {
+        console.log(deleteTip() ? `Released '${branch}'. It had no work on origin, so anyone can take it again.` : `WARNING: origin refused to delete '${branch}', so it stays taken until a person deletes that branch on GitHub.`);
+      } else console.log(`Kept origin/${branch}, because ${pr.state === "MERGED" ? "it isn't the version that was merged" : "its pull request isn't merged"}. A todo with this ID stays taken until that branch is deleted.`);
     }
     const current = run("git", ["symbolic-ref", "--short", "HEAD"], mainRoot).stdout.trim();
     if (hasOrigin && current === trunk && !gitOk(["pull", "--ff-only", "origin", trunk])) {
