@@ -24,10 +24,10 @@ sources: []
 ## Environments & Promotion Flow
 1. **Local:** `.env` (gitignored, copied from `.env.example` containing placeholder keys only).
 2. **Staging / Preview:** Deployed from PRs or `main` smoke pipeline.
-3. **Production:** Deployed strictly from human-approved `main` commits.
+3. **Production:** Deployed strictly from `main`.
 
 ## Deploy
-1. Check that CI passed, a person merged the pull request, and every new secret name above exists in the target vault.
+1. Check that CI passed, the pull request is merged, and every new secret name above exists in the target vault.
 2. Run database migrations. They must work with both the old and the new code.
 3. Deploy: *(command or pipeline)*
 4. Check the health endpoint, login, and one critical read and write.

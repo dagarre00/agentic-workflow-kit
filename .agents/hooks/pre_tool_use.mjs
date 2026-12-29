@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Pre-tool guard shared by every harness. It catches accidents: commits or pushes to main, agent merges,
+ * Pre-tool guard shared by every harness. It catches accidents: commits or pushes to main, merges that no check protects,
  * secrets in files, and whole-file reads of generated noise.
  *
  * It is not a security boundary. It reads command text, so a determined or unusual command gets past it.

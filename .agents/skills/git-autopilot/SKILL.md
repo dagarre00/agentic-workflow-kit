@@ -6,7 +6,7 @@ license: MIT
 
 # Git autopilot
 
-A person approves and merges every pull request. Everything before and after that is yours.
+The whole path is yours, from branch to merge to cleanup. The merge is too where GitHub requires passing checks on `main`. Elsewhere a person merges, because nothing else would stop a broken change.
 
 ## What protects `main`
 | Layer | Stops | Limits |
@@ -44,7 +44,9 @@ git push -u origin HEAD          # after rebasing a pushed branch or a todo: git
 
    Give the reason in one line and ask the user. If they agree, run it once, in a fresh subagent if your tool has them. If they decline or nothing calls for one, read your own diff once and write `declined` or `not needed` in the pull request. If the user asked for a review, don't ask again.
 3. Fix what is valid. Give a reason for anything you reject. A second and last round only checks the fix for a `CRITICAL` or `MAJOR` finding. Ask before running it too.
-4. When checks pass, tell the user it is ready, what changed and what you didn't check.
+4. Merge it with `gh pr merge <number> --merge` when the checks pass. If the repository allows auto-merge, add `--auto` and GitHub does it for you. If the branch is behind `main`, run `sync` and push again first.
+   Don't merge while a review finding is open, or if the user wants to look first. If the guard blocks the merge, tell the user it is ready.
+5. Tell the user what changed and what you didn't check.
 
 ## 5. Clean up after the merge
 If the branch is checked out in the main folder, switch that folder to `main` first.

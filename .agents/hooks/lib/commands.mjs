@@ -180,6 +180,11 @@ export function parse(source) {
   return commands;
 }
 
+/** Git Bash on Windows writes C:\\x as /c/x, which Node would look for in C:\\c\\x. */
+function resolveDir(from, to) {
+  return path.resolve(from, process.platform === "win32" ? to.replace(/^\/([A-Za-z])(?=\/|$)/, "$1:/") : to);
+}
+
 function git(args, cwd) {
   const res = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 2000, windowsHide: true });
   return res.status === 0 ? res.stdout.trim() : null;
@@ -267,7 +272,7 @@ function checkPush(args, currentBranch, protectedSet) {
     .map((r) => (r === "HEAD" || r === "@" ? currentBranch : r));
 
   if (destinations.some((d) => protectedSet.has(d)) || hasFlag(args, null, ["--all", "--mirror", "--branches"], "o", optionsWithValue)) {
-    return "Git guard: main only changes through a pull request that a person merges. Push your branch and open one.";
+    return "Git guard: main only changes through a pull request. Push your branch and open one.";
   }
   if (hasFlag(args, "f", ["--force"], "o", optionsWithValue) || refspecs.some((r) => r.startsWith("+"))) {
     return "Git guard: plain force pushes can erase other people's commits. Use --force-with-lease on your own branch.";
@@ -316,8 +321,8 @@ function checkGit(words, state) {
   let i = 0;
   for (; i < words.length && words[i].startsWith("-"); i++) {
     const w = words[i];
-    if (w === "-C") dir = path.resolve(dir, words[++i] ?? ".");
-    else if (w.startsWith("-C") && w.length > 2) dir = path.resolve(dir, w.slice(2));
+    if (w === "-C") dir = resolveDir(dir, words[++i] ?? ".");
+    else if (w.startsWith("-C") && w.length > 2) dir = resolveDir(dir, w.slice(2));
     else if (w === "-c" || (w.startsWith("-c") && w.length > 2)) {
       const cfg = w === "-c" ? (words[++i] ?? "") : w.slice(2);
       if (/^core\.hookspath=/i.test(cfg)) {
@@ -425,7 +430,7 @@ function checkGit(words, state) {
       return checkPush(args, branch(), protectedSet);
     case "merge":
       if (onProtected() && !hasFlag(args, null, ["--ff-only", "--abort", "--quit"])) {
-        return `Git guard: this would merge into '${branch()}'. A person merges the pull request, then \`git pull --ff-only\` updates your copy.`;
+        return `Git guard: this would merge into '${branch()}'. Merge the pull request on GitHub, then \`git pull --ff-only\` updates your copy.`;
       }
       return null;
     case "cherry-pick":
@@ -443,7 +448,7 @@ function checkGit(words, state) {
       }
       const refspecs = getPositionals(args, PULL_VAL_OPTS, "osX").slice(1);
       if (refspecs.some((r) => !protectedSet.has(r.split(":")[0].replace(/^refs\/heads\//, "")))) {
-        return `Git guard: pulling another branch into '${branch()}' would merge into it directly. A person merges pull requests.`;
+        return `Git guard: pulling another branch into '${branch()}' would merge into it directly. Use a pull request.`;
       }
       return null;
     }
@@ -496,12 +501,42 @@ function checkDelete(program, args) {
   return dangerous ? "Git guard: refusing to delete the repository history, a home folder or a drive." : null;
 }
 
-function checkGh(args) {
+const MERGE_VAL_OPTS = new Set(["-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"]);
+
+/** Agents may merge where GitHub itself requires passing checks. Elsewhere nothing would stop a broken change, so a person decides. */
+function checkMerge(args, { dir, source, deadline }) {
+  if (hasFlag(args, null, ["--admin"])) return "Git guard: `--admin` merges without the required checks. Leave it out.";
+  const repoAt = args.flatMap((a, i) => (/^(?:-R|--repo(?:=|$))/.test(a) ? [i] : []));
+  if (repoAt.length > 1 || args.some((a) => /^-[A-Za-z]+R/.test(a)) || /\bGH_(?:REPO|HOST)\b/.test(source)) {
+    return "Git guard: can't tell which repository this merges in. Name it once, as `-R owner/repo`, without GH_REPO or GH_HOST.";
+  }
+  const flag = args[repoAt[0]];
+  const repo = !flag ? [] : ["-R", /^(?:-R|--repo)$/.test(flag) ? (args[repoAt[0] + 1] ?? "") : flag.replace(/^(?:-R|--repo=)/, "")];
+
+  const gh = (...ghArgs) => {
+    const timeout = Math.min(2500, deadline - Date.now());
+    if (timeout <= 0) return null;
+    const res = spawnSync("gh", ghArgs, { cwd: dir, encoding: "utf8", timeout, windowsHide: true });
+    try { return res.status === 0 ? JSON.parse(res.stdout) : null; } catch { return null; }
+  };
+  const pr = gh("pr", "view", ...getPositionals(args, MERGE_VAL_OPTS).slice(2, 3), ...repo, "--json", "url,baseRefName");
+  const [, host, name] = /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(pr?.url ?? "") ?? [];
+  if (name && pr.baseRefName) {
+    const about = (endpoint) => gh("api", "--hostname", host, `repos/${name}/${endpoint}/${encodeURIComponent(pr.baseRefName)}`);
+    // At any other level admins can bypass the checks, and an agent often runs with an admin's login.
+    const checks = about("branches")?.protection?.required_status_checks;
+    if (checks?.enforcement_level === "everyone" && checks.contexts?.length) return null;
+    // shortcut: doesn't see who may bypass a ruleset, look that up if a project lets admins do it.
+    const rules = about("rules/branches");
+    if (Array.isArray(rules) && rules.some((rule) => rule.type === "required_status_checks")) return null;
+  }
+  return "Git guard: GitHub doesn't require passing checks from everyone on the branch this merges into, or that couldn't be confirmed. Tell the user the pull request is ready to merge. An admin can turn the checks on with `node scripts/protect-main.mjs`.";
+}
+
+function checkGh(args, state) {
   const optsWithVal = new Set(["-R", "--repo", "--hostname", "-H", "-F", "-f", "--field", "--raw-field", "--input", "-X", "--method", "--jq", "-q", "-t", "--template"]);
   const pos = getPositionals(args, optsWithVal);
-  if (pos[0] === "pr" && pos[1] === "merge") {
-    return "Git guard: a person merges pull requests. Tell the user it is ready for review.";
-  }
+  if (pos[0] === "pr" && pos[1] === "merge") return checkMerge(args, state);
   if (pos[0] === "api") {
     let method = null;
     let hasBody = false;
@@ -516,7 +551,7 @@ function checkGh(args) {
     const mergesRest = args.some((a) => /\/pulls\/\d+\/merge\b/.test(a)) && effective !== "GET" && effective !== "HEAD";
     const mergesGraphql = args.some((a) => /\bmergePullRequest\b/.test(a));
     if (mergesRest || mergesGraphql) {
-      return "Git guard: a person merges pull requests. Tell the user it is ready for review.";
+      return "Git guard: a merge through the API can skip the required checks. Use `gh pr merge`.";
     }
   }
   return null;
@@ -628,7 +663,7 @@ function checkEntry({ words, redirects }, state) {
 
   if (["cd", "pushd", "chdir", "set-location", "sl"].includes(program)) {
     const target = args.find((a) => !/^(-\w+|\/d)$/i.test(a));
-    if (target) state.dir = path.resolve(state.dir, target.replace(/^~(?=$|[\\/])/, os.homedir()));
+    if (target) state.dir = resolveDir(state.dir, target.replace(/^~(?=$|[\\/])/, os.homedir()));
     return null;
   }
   if (SHELLS.has(program)) {
@@ -684,7 +719,7 @@ function checkEntry({ words, redirects }, state) {
   }
 
   if (program === "git") return checkGit(args, state);
-  if (program === "gh") return checkGh(args);
+  if (program === "gh") return checkGh(args, state);
   return checkDelete(program, args);
 }
 
@@ -700,5 +735,6 @@ function checkAll(source, state) {
 export function checkCommand({ command, cwd }) {
   const label = findSecret(command);
   if (label) return `Secret guard: the command contains what looks like a ${label}.`;
-  return checkAll(command, { dir: cwd, branches: new Map(), protected: new Map() });
+  // A hook has 10 seconds, and a tool may run the command when it takes longer. So all lookups on GitHub share 7.
+  return checkAll(command, { dir: cwd, branches: new Map(), protected: new Map(), source: command, deadline: Date.now() + 7000 });
 }
