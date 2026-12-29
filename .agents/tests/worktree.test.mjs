@@ -344,6 +344,25 @@ describe("todo", () => {
     assert.match(node("scripts/worktree.mjs", ["take", "feat/pdf"], b, { env }).stderr, /TAKEN/);
   });
 
+  test("cleanup doesn't list the files behind a tracked skills link, but lists new ones", () => {
+    const dir = repo();
+    write(dir, ".agents/skills/one/SKILL.md", "---\nname: one\n---\n");
+    git(dir, "add", ".");
+    const blob = run("git", ["hash-object", "-w", "--stdin"], dir, { input: "../.agents/skills" }).stdout.trim();
+    git(dir, "update-index", "--add", "--cacheinfo", `120000,${blob},.claude/skills`);
+    git(dir, "commit", "-qm", "skills");
+    git(temp, "clone", "-q", "--bare", dir, `${dir}.git`);
+    git(dir, "remote", "add", "origin", `${dir}.git`);
+    const cli = (...args) => node("scripts/worktree.mjs", args, dir);
+    assert.equal(cli("new", "feat/x").status, 0);
+    assert.ok(fs.existsSync(path.join(dir, ".worktrees/feat-x/.claude/skills/one/SKILL.md")), "the link works");
+    write(dir, ".worktrees/feat-x/.agents/skills/one/new.md", "new\n");
+    const res = cli("cleanup", "feat/x");
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /\?\? \.agents\/skills\/one\/new\.md/);
+    assert.doesNotMatch(res.stderr, /\.claude\/skills/);
+  });
+
   // Runs on Windows too, where these links are junctions and Git doesn't delete them safely.
   test("cleanup removes the whole folder, and nothing that a link in it points to", () => {
     const { clones: [a] } = team(1);

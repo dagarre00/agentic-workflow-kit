@@ -140,7 +140,9 @@ function differsFromMain(dir, rel) {
 
 /** Files in the worktree that exist nowhere else (tracked/untracked changes plus non-build ignored files). */
 function unsavedFiles(dir) {
-  const dirty = lines(git(["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"], dir));
+  const dirty = lines(git(["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"], dir))
+    // On Windows, Git also lists the files behind the skills link. They are the ones in .agents/skills, seen twice.
+    .filter((line) => !(line.startsWith("?? ") && isManagedSkillLink(dir, line.slice(3))));
   // List every ignored file outside known dependency/build/cache trees so local data & configs aren't silently deleted.
   const excludes = IGNORED_NOISE_DIRS.map((d) => `:(exclude,glob)**/${d}/**`);
   const listed = run(
