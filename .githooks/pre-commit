@@ -2,11 +2,22 @@
 # Runs for every tool and every person who commits. Git for Windows runs it with its bundled bash.
 set -euo pipefail
 
-# Where .claude/skills is a link in Git, Windows can stage the files behind it as copies.
+# Where .claude/skills is a link in Git, `git add .` on Windows stages copies of the files behind it. Put the link back.
+# Don't ignore the link instead: Git may then empty .agents/skills through it when it switches branches.
 if [[ "$(git ls-tree HEAD .claude/skills 2>/dev/null || true)" == 120000* ]] &&
   [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- '.claude/skills/*')" ]; then
-  echo "ERROR [pre-commit]: .claude/skills is a link. Edit .agents/skills/ instead." >&2
-  exit 1
+  if [ ! -L .claude/skills ]; then
+    echo "ERROR [pre-commit]: .claude/skills is a link. Edit .agents/skills/ instead." >&2
+    exit 1
+  fi
+  git reset -q -- .claude/skills
+  git update-index --skip-worktree .claude/skills
+  echo "[pre-commit] Left out copies of .agents/skills that Git staged through the .claude/skills link." >&2
+  # A merge that keeps our side has nothing staged, and is still a commit.
+  if git diff --cached --quiet && ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    echo "ERROR [pre-commit]: nothing else was staged. To commit anyway, run 'git commit' again without -a." >&2
+    exit 1
+  fi
 fi
 
 exec node "$(dirname "$0")/../scripts/scan-secrets.mjs" --staged

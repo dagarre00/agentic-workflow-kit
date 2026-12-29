@@ -40,7 +40,8 @@ const INVENTORY_PATTERNS = [
   [/(?:api[_-]?key|secret|token|password|private[_-]?key)\s*[:=]\s*['"]?[A-Za-z0-9/+_=-]{16,}/i, "secret value"],
 ];
 
-const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/([^\s:/@?#<>"'{}]*):([^\s@/?#<>"'{}]+)@([^\s/?#@<>"'{}]+)/gi;
+// A password can contain an unescaped @, so the host starts after the last one.
+const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/([^\s:/@?#<>"'{}]*):([^\s/?#<>"'{}]+)@([^\s/?#@<>"'{}]+)/gi;
 const GENERIC_ASSIGN_RE =
   /\b(?:[A-Za-z0-9_]*[_-])?(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?secret|webhook[_-]?secret|apiKey|secretKey|accessToken|authToken|clientSecret|privateKey)\b\s*[:=]\s*(?:(['"])([A-Za-z0-9/+_.=-]{16,})\1|([A-Za-z0-9/+_=-]{20,}))(?![A-Za-z0-9/+_=-])/gi;
 const PLACEHOLDER_RE =
@@ -48,10 +49,16 @@ const PLACEHOLDER_RE =
 const PATH_OR_REF_RE =
   /^(?:\.\.?\/|\/|~\/)|^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$|\.(?:pem|key|crt|cer|pub|p12|pfx|jks|json|ya?ml|toml|ini|env|txt|conf|cfg|js|ts|py|sh)$/i;
 
-function isLocalHost(hostPort) {
+// Domains set aside for documentation and tests (RFC 2606), so no real server is on one.
+const RESERVED_HOST_RE = /^(?:[\w-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid)\.?$/;
+
+/** True for a host on this machine or in a documentation example. */
+function isHarmlessHost(hostPort) {
   const end = hostPort.indexOf("]");
-  const host = (hostPort.startsWith("[") && end > 0 ? hostPort.slice(1, end) : hostPort.split(":")[0]).toLowerCase();
+  // Drops closing punctuation only: in `db.${REGION}.acme.io` the text ends at `db.$`, which must not pass as `db`.
+  const host = (hostPort.startsWith("[") && end > 0 ? hostPort.slice(1, end) : hostPort.split(":")[0]).toLowerCase().replace(/[)\]`*_!]+$/, "");
   return (
+    RESERVED_HOST_RE.test(host) ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host === "127.0.0.1" ||
@@ -75,7 +82,9 @@ function hasSecretConnectionString(line) {
   if (!line.includes("://")) return false;
   CONN_STRING_RE.lastIndex = 0;
   for (const [, user, pass, hostPort] of line.matchAll(CONN_STRING_RE)) {
-    if (!isLocalHost(hostPort) && !isVarRef(user, pass)) return true;
+    // The @ may belong to the password or to text after the URL, so every part that could be a host has to be harmless.
+    const hosts = [...pass.split("@").slice(1), hostPort].flatMap((part) => part.split(/[,;|]/)).filter(Boolean);
+    if (!hosts.every(isHarmlessHost) && !isVarRef(user, pass)) return true;
   }
   return false;
 }

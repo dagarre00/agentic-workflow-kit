@@ -27,7 +27,8 @@ const AWS_SEC = `AWS_SECRET_ACCESS_${"KEY"}=${"a1B2c3D4e5".repeat(4)}`;
 const JWT_TOK = `${"eyJ"}hbGciOiJIUzI1NiJ9.${"eyJ"}zdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c`;
 const GENERIC_KEY = `API_${"KEY"}="k9x2m4p7q1w8v3n6r5t0"`;
 const NPM_AUTH = `//registry.npmjs.org/:_auth${"Token"}=secret9a8b7c6d5e4f`;
-const DB_URI = `post${"gres"}://adm${"in"}:SuperPass99@db.example.com:5432/app`;
+const DB_URI_AT = `post${"gres"}://adm${"in"}:Super@Pass99@db.acme.io:5432/app`;
+const DB_URI = `post${"gres"}://adm${"in"}:SuperPass99@db.acme.io:5432/app`;
 
 describe("agent guard", () => {
   const onMain = repo();
@@ -81,12 +82,12 @@ describe("agent guard", () => {
     "rg KEY -g .env", "rg KEY --glob='.env*'", "rg KEY -g '**/*.env*'", "rg KEY --glob '.env{,.local}'", "grep -r --include=.env KEY .", "grep -r --include '*.key' KEY .",
     "git branch -f main HEAD", "git branch --force main", "git branch -M main", "git branch -M feat/x main", "git branch -m -f main", "git branch -C main",
     "git checkout -B main", "git checkout -qB main origin/feat/x", "git switch -C main", "git switch --force-create=main feat/x",
-    `echo ${TOKEN}`, `echo ${DB_URI}`, `echo ${WHSEC}`, `echo ${NPM_TOK}`, `echo ${HF_TOK}`,
+    `echo ${TOKEN}`, `echo ${DB_URI}`, `echo ${DB_URI_AT}`, `echo ${WHSEC}`, `echo ${NPM_TOK}`, `echo ${HF_TOK}`,
     `echo ${GL_TOK}`, `echo ${OR_TOK}`, `echo ${SB_PAT}`, `echo ${SB_SEC}`, `echo ${GROQ_TOK}`, `echo ${XAI_TOK}`,
     `echo ${GOOG_OAUTH}`, `echo ${GOOG_CS}`, `echo ${SG_TOK}`, `echo ${TG_TOK}`, `echo ${SLACK_APP}`, `echo ${SLACK_HOOK}`,
     `echo ${DISCORD_HOOK}`, `echo ${AZURE_KEY}`, `echo ${AWS_SEC}`, `echo ${JWT_TOK}`, `echo '${GENERIC_KEY}'`, `echo '${NPM_AUTH}'`,
     `echo 'client${"Secret"}: "AbCdEfGh+IjKlMnOpQr=="'`, `echo 'api_${"key"}: "0123456789abcdef0123456789abcdef"'`,
-    `echo "post${"gres"}://adm${"in"}:$uperSecret99@db.example.com:5432/app"`,
+    `echo "post${"gres"}://adm${"in"}:$uperSecret99@db.acme.io:5432/app"`,
   ];
   const ALLOWED_ON_BRANCH = [
     "git status", "git commit -m 'never run git push origin main'", "git commit -mfinal", "git commit -uno", "git commit -m -n",
@@ -102,10 +103,10 @@ describe("agent guard", () => {
     "git clean -nd", "git restore --staged .",
     "node scripts/run-quiet.mjs tests -- node --test",
     "echo 'http://localhost:3000?email=alice@example.com'", "echo 'ws://localhost:8080#user@domain.com'",
-    "echo postgres://postgres:postgres@localhost:5432/mydb", "echo postgres://postgres:postgres@127.0.0.1:5432/mydb",
+    "echo postgres://postgres:postgres@localhost:5432/mydb", "echo postgres://postgres:p@ss@localhost:5432/mydb", "echo postgres://postgres:postgres@db/app owner@example.com", "echo postgres://postgres:postgres@127.0.0.1:5432/mydb",
     "echo 'postgres://postgres:postgres@[::1]:5432/mydb'", "echo postgres://postgres:postgres@db:5432/app",
-    "echo 'postgres://$USER:$PASS@db.example.com:5432/app'", "echo 'postgres://admin:$DB_PASSWORD@db.example.com:5432/app'",
-    "echo 'postgres://admin:%DB_PASS%@db.example.com:5432/app'",
+    "echo 'postgres://$USER:$PASS@db.acme.io:5432/app'", "echo 'postgres://admin:$DB_PASSWORD@db.acme.io:5432/app'",
+    "echo 'postgres://admin:%DB_PASS%@db.acme.io:5432/app'",
     "echo task-1234567890abcdef1234567890", "echo disk-1234567890abcdef1234567890", "echo mask-1234567890abcdef1234567890",
     "echo 'API_KEY=\"YOUR_API_KEY_HERE\"'", "echo 'const api_key = default_config_value'", "echo '_authToken=${NPM_TOKEN}'",
     "echo 'private_key: \"/etc/ssl/server.pem\"'", "echo 'privateKey: \"./certs/jwt-key.pem\"'",
@@ -149,7 +150,20 @@ describe("agent guard", () => {
     const t0 = performance.now();
     assert.equal(findSecret(minified), null);
     assert.equal(findSecret(`${minified} http://example.com`), null);
+    assert.equal(findSecret(`a://b:${"@".repeat(200000)}`), null);
+    assert.equal(findSecret("a://b:".repeat(40000)), null);
     assert.ok(performance.now() - t0 < 1000, "findSecret must not backtrack quadratically");
+  });
+
+  test("a connection string passes only when every host is local or a documentation domain", async () => {
+    const { findSecret } = await import("../hooks/lib/secrets.mjs");
+    const found = (rest) => findSecret(["postgres:", "", rest].join("/")) !== null;
+    for (const host of ["db.example.com:5432/app", "example.org", "db.example.net.", "pg.shop.example/app", "db.app.test", "db.invalid", "DB.Example.COM", "db.example.com`", "localhost, then", "localhost;x@example.com", "db:5432,cache:6379", "h1.example.com:1,h2.example.com:2/app"]) {
+      assert.equal(found(`user:s3cretpw@${host}`), false, host);
+    }
+    for (const host of ["db.acme.io", "example.com.acme.io", "notexample.com", "db.my-example.com", "latest.io", "10.0.0.5", "db.acme.io,ops@example.com", "db.acme.io;ops@localhost", "db.acme.io,owner@localhost", "db.acme.io:5432|root@web", "db.acme.io&notify=ops@local", "localhost:1,db.acme.io", "h1.example.com:1,db.acme.io:2/app", "word@db.acme.io", "db.acme.io`", "db.${REGION}.acme.io/app", "cluster0.${ID}.mongodb.net", "cluster0.{id}.mongodb.net", "db.<region>.acme.io", "db.{{ domain }}", 'db."+domain', "db.acme.io&cc=www.example.com"]) {
+      assert.equal(found(`user:s3cretpw@${host}`), true, host);
+    }
   });
 
   test("git checkout - returning to main blocks follow-up commit", () => {
@@ -245,6 +259,15 @@ describe("agent guard", () => {
     // Claude / Codex tools
     assert.equal(other("MultiEdit", { file_path: "a.js", edits: [{ old_string: "a", new_string: TOKEN }] }), "deny");
     assert.equal(other("NotebookEdit", { notebook_path: "nb.ipynb", new_source: WHSEC }), "deny");
+    for (const glob of [".env*", "**/.env.local", "*.pem", "*.ts .env", "*.ts,.env", "{.env,.env.local}", "*.{pem,key}", "**/*.{ts,env}", ".{env,envrc}", ".env.{example,local}", "{a,b}".repeat(30) + ".env"]) {
+      assert.equal(other("Grep", { pattern: ".", glob }), "deny", glob);
+    }
+    for (const glob of ["*.ts", "!.env*", "*.ts,!.env", "*.{ts,tsx}", ".env.example", ".env.{example,sample}", "{a,b}".repeat(30)]) {
+      assert.equal(other("Grep", { pattern: ".", glob }), "none", glob);
+    }
+    assert.equal(other("Grep", { pattern: ".", path: "/p/.env.local" }), "deny");
+    assert.equal(other("Grep", { pattern: "\\.env", path: "/p/src" }), "none", "searching for the name");
+    assert.equal(other("Grep", { pattern: "x", path: "/p/package-lock.json" }), "none", "searching generated files is fine");
     assert.equal(other("apply_patch", { command: "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch" }), "deny");
     assert.equal(other("apply_patch", { command: `*** Begin Patch\n*** Update File: a.js\n-${TOKEN}\n+x\n*** End Patch` }), "none", "removing a secret");
 
@@ -259,7 +282,7 @@ describe("agent guard", () => {
 
     const claudeSettings = JSON.parse(fs.readFileSync(path.join(kit, ".claude/settings.json"), "utf8"));
     assert.ok(!claudeSettings.permissions.deny.includes("Read(./.env.*)"), "must not block .env.example");
-    assert.ok(new RegExp(`^(?:${claudeSettings.hooks.PreToolUse[0].matcher})$`).test("NotebookEdit"));
+    for (const tool of ["NotebookEdit", "Grep"]) assert.ok(new RegExp(`^(?:${claudeSettings.hooks.PreToolUse[0].matcher})$`).test(tool), tool);
   });
 
   test("an unreadable payload is reported, not hidden", () => {
@@ -361,7 +384,7 @@ describe("secret check", () => {
         "    environment:",
         "      - DATABASE_URL=postgres://postgres:postgres@localhost:5432/app",
         "      - COMPOSE_DB=postgres://postgres:postgres@db:5432/app",
-        "      - PROD_TEMPLATE=postgres://$USER:$PASS@prod.example.com:5432/app",
+        "      - PROD_TEMPLATE=postgres://$USER:$PASS@prod.acme.io:5432/app",
         `      - TEST_FIXTURE=${DB_URI} # secret-guard: allow`,
       ].join("\n") + "\n"
     );

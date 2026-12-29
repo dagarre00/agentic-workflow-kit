@@ -27,6 +27,7 @@ describe("setup and doctor", () => {
     "Antigravity active read_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|read_file", "")),
     "Antigravity legacy view_file not matched": (d) => edit(d, ".agents/hooks.json", (s) => s.replace("|view_file", "")),
     "Claude Code hooks removed": (d) => write(d, ".claude/settings.json", "{}"),
+    "Claude Code Grep not matched": (d) => edit(d, ".claude/settings.json", (s) => s.replace("|Grep", "")),
     "a script removed": (d) => remove(d, "scripts/run-quiet.mjs"),
     "guard broken": (d) => write(d, ".agents/hooks/lib/commands.mjs", "syntax error"),
     "secret patterns emptied": (d) => edit(d, ".agents/hooks/lib/secrets.mjs", (s) => s.replace(/const SECRET_PATTERNS = \[[\s\S]*?\n\];/, "const SECRET_PATTERNS = [];")),
@@ -49,6 +50,52 @@ describe("setup and doctor", () => {
     const results = await Promise.all(copies.map(async ({ name, copy }) => [name, await doctor(copy)]));
     const expected = copies.map(({ name }) => [name, name === "untouched" ? 0 : 1]);
     assert.deepEqual(results, expected);
+  });
+
+  // On Windows the link is a junction, and `git add .` stages copies of the files behind it.
+  test("a commit after git add . keeps the tracked skills link", () => {
+    const origin = installed();
+    const blob = run("git", ["hash-object", "-w", "--stdin"], origin, { input: "../.agents/skills" }).stdout.trim();
+    git(origin, "add", ".");
+    git(origin, "rm", "-rq", "--cached", "--ignore-unmatch", ".claude/skills");
+    git(origin, "update-index", "--add", "--cacheinfo", `120000,${blob},.claude/skills`);
+    git(origin, "commit", "-qm", "kit");
+    const dir = `${origin}-clone`;
+    git(temp, "clone", "-q", origin, dir);
+    assert.equal(inProject(dir, "init-workflow.mjs").status, 0);
+    for (const all of [".", "-A"]) {
+      write(dir, "a.txt", `${all}\n`);
+      git(dir, "add", all);
+      git(dir, "commit", "-qm", "work");
+      assert.equal(git(dir, "show", "--name-only", "--format="), "a.txt");
+      assert.equal(git(dir, "status", "--porcelain"), "");
+    }
+    write(dir, ".agents/skills/pr-reviewer/SKILL.md", "---\nname: pr-reviewer\n---\nedited\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "edit a skill");
+    assert.equal(git(dir, "show", "--name-only", "--format="), ".agents/skills/pr-reviewer/SKILL.md");
+    const before = git(dir, "rev-parse", "HEAD");
+    git(dir, "add", ".");
+    run("git", ["commit", "-qm", "nothing"], dir);
+    assert.equal(git(dir, "rev-parse", "HEAD"), before, "no empty commit");
+    assert.equal(git(dir, "status", "--porcelain"), "");
+    git(dir, "commit", "--amend", "-qm", "new message");
+
+    // A merge that keeps our side stages nothing else.
+    git(dir, "checkout", "-qb", "feat/theirs", "HEAD~1");
+    write(dir, "a.txt", "theirs\n");
+    git(dir, "commit", "-qam", "theirs");
+    git(dir, "checkout", "-qb", "feat/ours", "HEAD~1");
+    write(dir, "a.txt", "ours\n");
+    git(dir, "commit", "-qam", "ours");
+    assert.notEqual(run("git", ["merge", "feat/theirs"], dir).status, 0);
+    write(dir, "a.txt", "ours\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qam", "merge");
+    assert.equal(git(dir, "rev-list", "--parents", "-1", "HEAD").split(" ").length, 3);
+    assert.equal(git(dir, "status", "--porcelain"), "");
+    assert.match(git(dir, "ls-files", "-s", ".claude/skills"), /^120000 /);
+    assert.ok(fs.existsSync(path.join(dir, ".claude/skills/pr-reviewer/SKILL.md")));
   });
 
   test("doctor warns when template kit-only block remains outside the kit repo", () => {
