@@ -79,6 +79,21 @@ describe("setup and doctor", () => {
     run("git", ["commit", "-qm", "nothing"], dir);
     assert.equal(git(dir, "rev-parse", "HEAD"), before, "no empty commit");
     assert.equal(git(dir, "status", "--porcelain"), "");
+    git(dir, "commit", "--amend", "-qm", "new message");
+
+    // A merge that keeps our side stages nothing else.
+    git(dir, "checkout", "-qb", "feat/theirs", "HEAD~1");
+    write(dir, "a.txt", "theirs\n");
+    git(dir, "commit", "-qam", "theirs");
+    git(dir, "checkout", "-qb", "feat/ours", "HEAD~1");
+    write(dir, "a.txt", "ours\n");
+    git(dir, "commit", "-qam", "ours");
+    assert.notEqual(run("git", ["merge", "feat/theirs"], dir).status, 0);
+    write(dir, "a.txt", "ours\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qam", "merge");
+    assert.equal(git(dir, "rev-list", "--parents", "-1", "HEAD").split(" ").length, 3);
+    assert.equal(git(dir, "status", "--porcelain"), "");
     assert.match(git(dir, "ls-files", "-s", ".claude/skills"), /^120000 /);
     assert.ok(fs.existsSync(path.join(dir, ".claude/skills/pr-reviewer/SKILL.md")));
   });

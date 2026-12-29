@@ -161,7 +161,7 @@ describe("agent guard", () => {
     for (const host of ["db.example.com:5432/app", "example.org", "db.example.net.", "pg.shop.example/app", "db.app.test", "db.invalid", "DB.Example.COM", "db.example.com`", "localhost, then", "localhost;x@example.com", "db:5432,cache:6379", "h1.example.com:1,h2.example.com:2/app"]) {
       assert.equal(found(`user:s3cretpw@${host}`), false, host);
     }
-    for (const host of ["db.acme.io", "example.com.acme.io", "notexample.com", "db.my-example.com", "latest.io", "10.0.0.5", "db.acme.io,ops@example.com", "db.acme.io;ops@localhost", "db.acme.io,owner@localhost", "db.acme.io:5432|root@web", "db.acme.io&notify=ops@local", "localhost:1,db.acme.io", "h1.example.com:1,db.acme.io:2/app", "word@db.acme.io", "db.acme.io`"]) {
+    for (const host of ["db.acme.io", "example.com.acme.io", "notexample.com", "db.my-example.com", "latest.io", "10.0.0.5", "db.acme.io,ops@example.com", "db.acme.io;ops@localhost", "db.acme.io,owner@localhost", "db.acme.io:5432|root@web", "db.acme.io&notify=ops@local", "localhost:1,db.acme.io", "h1.example.com:1,db.acme.io:2/app", "word@db.acme.io", "db.acme.io`", "db.${REGION}.acme.io/app", "cluster0.${ID}.mongodb.net", "cluster0.{id}.mongodb.net", "db.<region>.acme.io", "db.{{ domain }}", 'db."+domain', "db.acme.io&cc=www.example.com"]) {
       assert.equal(found(`user:s3cretpw@${host}`), true, host);
     }
   });

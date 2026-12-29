@@ -13,8 +13,9 @@ if [[ "$(git ls-tree HEAD .claude/skills 2>/dev/null || true)" == 120000* ]] &&
   git reset -q -- .claude/skills
   git update-index --skip-worktree .claude/skills
   echo "[pre-commit] Left out copies of .agents/skills that Git staged through the .claude/skills link." >&2
-  if git diff --cached --quiet; then
-    echo "ERROR [pre-commit]: nothing else was staged." >&2
+  # A merge that keeps our side has nothing staged, and is still a commit.
+  if git diff --cached --quiet && ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    echo "ERROR [pre-commit]: nothing else was staged. To commit anyway, run 'git commit' again without -a." >&2
     exit 1
   fi
 fi

@@ -50,12 +50,13 @@ const PATH_OR_REF_RE =
   /^(?:\.\.?\/|\/|~\/)|^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$|\.(?:pem|key|crt|cer|pub|p12|pfx|jks|json|ya?ml|toml|ini|env|txt|conf|cfg|js|ts|py|sh)$/i;
 
 // Domains set aside for documentation and tests (RFC 2606), so no real server is on one.
-const RESERVED_HOST_RE = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid)$/;
+const RESERVED_HOST_RE = /^(?:[\w-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid)\.?$/;
 
 /** True for a host on this machine or in a documentation example. */
 function isHarmlessHost(hostPort) {
   const end = hostPort.indexOf("]");
-  const host = (hostPort.startsWith("[") && end > 0 ? hostPort.slice(1, end) : hostPort.split(":")[0]).toLowerCase().replace(/[^\w-]+$/, "");
+  // Drops closing punctuation only: in `db.${REGION}.acme.io` the text ends at `db.$`, which must not pass as `db`.
+  const host = (hostPort.startsWith("[") && end > 0 ? hostPort.slice(1, end) : hostPort.split(":")[0]).toLowerCase().replace(/[)\]`*_!]+$/, "");
   return (
     RESERVED_HOST_RE.test(host) ||
     host === "localhost" ||
