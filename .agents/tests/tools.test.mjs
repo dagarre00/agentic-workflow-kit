@@ -152,9 +152,9 @@ describe("review-gate", () => {
     return dir;
   };
 
-  test("asks for a review over 400 lines, not counting lockfiles and generated files", () => {
-    assert.match(gate(change({ "src/a.js": "x\n".repeat(400), "package-lock.json": "x\n".repeat(900), "web/dist/app.js": "x\n".repeat(900) })).stdout, /^No review needed .*\(400 changed lines\)/);
-    assert.match(gate(change({ "src/a.js": "x\n".repeat(401) })).stdout, /^Review needed: 401 changed lines/);
+  test("asks for a review over 400 lines, not counting lockfiles, generated files, docs and tests", () => {
+    assert.match(gate(change({ "src/a.js": "x\n".repeat(400), "package-lock.json": "x\n".repeat(900), "web/dist/app.js": "x\n".repeat(900), "docs/a.md": "x\n".repeat(900), "src/a.test.js": "x\n".repeat(900), "tests/test_a.py": "x\n".repeat(900) })).stdout, /^No review suggested .*\(400 changed lines of code\)/);
+    assert.match(gate(change({ "src/a.js": "x\n".repeat(401) })).stdout, /^Review suggested: 401 changed lines of code/);
   });
   test("knows risky paths by whole words, and leaves out docs", () => {
     for (const file of [".agents/hooks/lib/commands.mjs", ".agents/hooks.json", ".claude/settings.json", ".codex/hooks.json", ".githooks/pre-push", ".github/workflows/ci.yml", "db/migrations/001_init.py", "src/authMiddleware.ts", "src/OAuthClient.cs", "api/user_permissions.py", "infra/main.tf", "Dockerfile", "app/billing/page.tsx"]) assert.ok(isRisky(file), file);
@@ -169,7 +169,7 @@ describe("review-gate", () => {
     fs.mkdirSync(path.join(dir, "src/lib"));
     git(dir, "mv", "src/auth/check.js", "src/lib/check.js");
     git(dir, "commit", "-qm", "move");
-    assert.match(gate(dir).stdout, /^Review needed: risky paths: src\/lib\/check\.js\./);
+    assert.match(gate(dir).stdout, /^Review suggested: risky paths: src\/lib\/check\.js\./);
     assert.deepEqual(parseNumstat("1\t2\ta.js\0-\t-\tlogo.png\x000\t3\t\0old.js\0new.js\0"), [
       { paths: ["a.js"], lines: 3 }, { paths: ["logo.png"], lines: 0 }, { paths: ["old.js", "new.js"], lines: 3 },
     ]);
@@ -177,16 +177,16 @@ describe("review-gate", () => {
   test("warns in GitHub Actions without failing, and a file name can't add a command", { skip: isWin && "Windows has no line breaks in file names" }, () => {
     const res = gate(change({ "src/auth/100%\n::error::x.js": "x\n" }), "main", { GITHUB_ACTIONS: "true" });
     assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stdout, /^::warning title=Review needed::Review needed: risky paths: src\/auth\/100%25\?::error::x\.js\.[^\n]*\n$/);
+    assert.match(res.stdout, /^::warning title=Review suggested::Review suggested: risky paths: src\/auth\/100%25\?::error::x\.js\.[^\n]*\n$/);
   });
   test("asks for a review of a new comment that turns off the secret check, but not of its removal", () => {
     const line = "const id = 1; // secret-guard: allow\n";
     const dir = change({ "src/a.js": line });
-    assert.match(gate(dir).stdout, /^Review needed: 1 new secret-guard: allow comment/);
+    assert.match(gate(dir).stdout, /^Review suggested: 1 new secret-guard: allow comment/);
     git(dir, "checkout", "-qb", "feat/y");
     write(dir, "src/a.js", "const id = 1;\n");
     git(dir, "commit", "-qam", "remove");
-    assert.match(gate(dir, "feat/x").stdout, /^No review needed/);
+    assert.match(gate(dir, "feat/x").stdout, /^No review suggested/);
   });
   test("fails on an unknown base instead of saying no review is needed", () => {
     const res = gate(repo(), "origin/nope");

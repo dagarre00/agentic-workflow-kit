@@ -1,6 +1,6 @@
 ---
 name: pr-reviewer
-description: Review a branch or pull request for bugs, security problems and missing tests. Use for risky or large changes, or when asked. Not for routine ones.
+description: Review a branch or pull request for bugs, security problems and missing tests. Use only when the user asks for a review or agrees to one.
 license: MIT
 ---
 
@@ -36,4 +36,4 @@ End with one verdict:
 - `CHANGES_REQUESTED`: findings remain
 - `ESCALATE_TO_HUMAN`: still unresolved after round 2. Describe the trade-off neutrally.
 
-One round is the default. A second and last one only checks the fix for a `CRITICAL` or `MAJOR` finding. Never merge.
+One round is the default. A second and last one, if the user agrees, only checks the fix for a `CRITICAL` or `MAJOR` finding. Never merge.
