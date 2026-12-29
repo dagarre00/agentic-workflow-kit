@@ -8,7 +8,7 @@ It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex*
 - **Shared instructions.** One short `AGENTS.md`, plus four skills in `.agents/skills/` that load only when needed.
 - **A guard against accidents.** It stops agents from committing or pushing to `main`, merging pull requests, or writing secrets into files.
 - **A secret check** on every commit and in CI.
-- **A review reminder.** A pull request that changes more than 400 lines or touches risky paths, such as login code, migrations or CI, gets a warning to run `pr-reviewer`.
+- **A review reminder.** A pull request that changes more than 400 lines of code or touches risky paths, such as login code, migrations or CI, gets a suggestion to run `pr-reviewer`. The agent asks you first, because a review uses a lot of tokens.
 - **One folder per task**, with a cleanup that stops if anything would be lost.
 - **A shared todo list** in `docs/wiki/todo.md`. Taking an item claims it on GitHub, so two people's agents can't take the same one. Other people can request work by opening a GitHub issue, and you decide what goes on the list. On a public repository anyone can open one, unless you limit it under Settings → Features → Issues.
 - **Offline HTML pages** for interviews and design choices, which you can send to anyone.
@@ -77,7 +77,7 @@ One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 to
 | Skill | Use it to |
 | :--- | :--- |
 | `git-autopilot` | Go from branch to pull request to cleanup |
-| `pr-reviewer` | Review a risky or large change before a person does |
+| `pr-reviewer` | Review a change before a person does, when you ask or agree |
 | `wiki-maintainer` | Ingest sources into `docs/wiki/`, keep it correct and lint it |
 | `decision-pages` | Settle requirements with an HTML interview, or compare live design options |
 

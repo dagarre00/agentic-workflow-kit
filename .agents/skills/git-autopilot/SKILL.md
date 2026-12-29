@@ -38,13 +38,12 @@ git push -u origin HEAD          # after rebasing a pushed branch or a todo: git
 
 ## 4. Review
 1. Open the pull request with `.github/pull_request_template.md` filled in.
-2. Run `node scripts/review-gate.mjs`. It checks the size and file paths, as CI does. Run `pr-reviewer` once, in a fresh subagent if your tool has them, if:
-   - the script says a review is needed,
-   - the user asks, or
+2. Run `node scripts/review-gate.mjs`. It checks the size and file paths, as CI does. A review uses a lot of tokens, so never start one on your own. Suggest `pr-reviewer` if:
+   - the script suggests one, or
    - the change has a risk that paths don't show: login or permissions, payments, stored data, security, public APIs or deployment.
 
-   Otherwise, read your own diff once and write `not needed` in the pull request.
-3. Fix what is valid. Give a reason for anything you reject. Run a second and last round only to check the fix for a `CRITICAL` or `MAJOR` finding.
+   Give the reason in one line and ask the user. If they agree, run it once, in a fresh subagent if your tool has them. If they decline or nothing calls for one, read your own diff once and write `declined` or `not needed` in the pull request. If the user asked for a review, don't ask again.
+3. Fix what is valid. Give a reason for anything you reject. A second and last round only checks the fix for a `CRITICAL` or `MAJOR` finding. Ask before running it too.
 4. When checks pass, tell the user it is ready, what changed and what you didn't check.
 
 ## 5. Clean up after the merge
