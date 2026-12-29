@@ -32,7 +32,7 @@ For each finding:
 - **Fix:** the smallest one that works
 
 End with one verdict:
-- `APPROVED_FOR_HUMAN`: no findings
+- `APPROVED`: no findings
 - `CHANGES_REQUESTED`: findings remain
 - `ESCALATE_TO_HUMAN`: still unresolved after round 2. Describe the trade-off neutrally.
 

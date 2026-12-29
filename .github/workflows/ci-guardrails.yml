@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: node --test .agents/tests/*.test.mjs
 
-      # Only warns. The review comes after the pull request is open, and the person who merges decides.
+      # Only warns. The review comes after the pull request is open, and the user decides whether to run one.
       - name: Flag a risky or large change for review
         if: github.event_name == 'pull_request' && runner.os != 'Windows'
         env:

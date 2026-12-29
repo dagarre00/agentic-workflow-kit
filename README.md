@@ -6,7 +6,7 @@ It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex*
 
 ## What you get
 - **Shared instructions.** One short `AGENTS.md`, plus four skills in `.agents/skills/` that load only when needed.
-- **A guard against accidents.** It stops agents from committing or pushing to `main`, merging pull requests, or writing secrets into files.
+- **A guard against accidents.** It stops agents from committing or pushing to `main`, or writing secrets into files. They can merge a pull request only where GitHub requires passing checks on `main`.
 - **A secret check** on every commit and in CI.
 - **A review reminder.** A pull request that changes more than 400 lines of code or touches risky paths, such as login code, migrations or CI, gets a suggestion to run `pr-reviewer`. The agent asks you first, because a review uses a lot of tokens.
 - **One folder per task**, with a cleanup that stops if anything would be lost.
@@ -43,7 +43,7 @@ Once per project, ask the agent to put your real test commands in `docs/wiki/tes
 ```bash
 node scripts/protect-main.mjs
 ```
-Run this with an account that has admin rights. Every change then needs a pull request with passing checks. On GitHub Free this only works for **public** repositories.
+Run this with an account that has admin rights. Every change then needs a pull request with passing checks, and agents may merge those themselves. On GitHub Free this only works for **public** repositories.
 
 ## What protects you, and what doesn't
 
@@ -77,7 +77,7 @@ One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 to
 | Skill | Use it to |
 | :--- | :--- |
 | `git-autopilot` | Go from branch to pull request to cleanup |
-| `pr-reviewer` | Review a change before a person does, when you ask or agree |
+| `pr-reviewer` | Review a change before it is merged, when you ask or agree |
 | `wiki-maintainer` | Ingest sources into `docs/wiki/`, keep it correct and lint it |
 | `decision-pages` | Settle requirements with an HTML interview, or compare live design options |
 

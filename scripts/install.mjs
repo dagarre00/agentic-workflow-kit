@@ -203,9 +203,9 @@ function mergeClaudeSettings(theirsText, oursText) {
   const ours = JSON.parse(oursText);
   const hadKit = Boolean(prevManifest) || Boolean(kitHookId(theirs));
   const merged = mergeJson(theirs.hooks ? { ...theirs, hooks: withoutReminder(theirs.hooks) } : theirs, ours);
-  // Earlier kit versions put Read(./.env.*) in deny, which blocks .env.example and fails kit tests.
+  // Earlier kit versions denied Read(./.env.*), which blocks .env.example and fails kit tests, and every merge, which the guard now decides.
   if (hadKit && Array.isArray(merged.permissions?.deny)) {
-    merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => r !== "Read(./.env.*)") };
+    merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => !["Read(./.env.*)", "Bash(gh pr merge *)"].includes(r)) };
   }
   return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
 }

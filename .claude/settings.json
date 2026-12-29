@@ -1,8 +1,7 @@
 {
   "permissions": {
     "deny": [
-      "Read(./.env)",
-      "Bash(gh pr merge *)"
+      "Read(./.env)"
     ]
   },
   "hooks": {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { git, kit, node, repo, run, temp, TOKEN, write } from "./helpers.mjs";
+import { ENV, fakeGh, git, isWin, kit, node, repo, run, temp, TOKEN, write } from "./helpers.mjs";
 
 // Made at run time so the secret check doesn't flag this file.
 const WHSEC = `wh${"sec"}_${"a1b2c3d4".repeat(4)}`;
@@ -35,8 +35,8 @@ describe("agent guard", () => {
   const onBranch = repo("feat/x");
   git(onMain, "worktree", "add", "-qb", "feat/w", path.join(onMain, ".worktrees", "feat-w"));
 
-  const ask = (payload) => {
-    const out = node(".agents/hooks/pre_tool_use.mjs", [], path.join(kit, ".agents"), { input: JSON.stringify(payload) }).stdout;
+  const ask = (payload, env = ENV) => {
+    const out = node(".agents/hooks/pre_tool_use.mjs", [], path.join(kit, ".agents"), { input: JSON.stringify(payload), env }).stdout;
     const answer = out.trim() ? JSON.parse(out) : {};
     return answer.decision ?? answer.hookSpecificOutput?.permissionDecision ?? "none";
   };
@@ -163,6 +163,19 @@ describe("agent guard", () => {
     }
     for (const host of ["db.acme.io", "example.com.acme.io", "notexample.com", "db.my-example.com", "latest.io", "10.0.0.5", "db.acme.io,ops@example.com", "db.acme.io;ops@localhost", "db.acme.io,owner@localhost", "db.acme.io:5432|root@web", "db.acme.io&notify=ops@local", "localhost:1,db.acme.io", "h1.example.com:1,db.acme.io:2/app", "word@db.acme.io", "db.acme.io`", "db.${REGION}.acme.io/app", "cluster0.${ID}.mongodb.net", "cluster0.{id}.mongodb.net", "db.<region>.acme.io", "db.{{ domain }}", 'db."+domain', "db.acme.io&cc=www.example.com"]) {
       assert.equal(found(`user:s3cretpw@${host}`), true, host);
+    }
+  });
+
+  test("agents may merge only where GitHub requires checks on the target branch", { skip: isWin && "needs a stand-in for gh" }, () => {
+    const merge = (command, env) => ask(HARNESSES.antigravity.shell(command, onBranch), { ...fakeGh(), ...env });
+    const PR = "https://github.com/o/r/pull/4 main";
+    for (const c of ["gh pr merge", "gh pr merge 4 --merge", "gh pr merge 4 --auto --squash -b 'done'", "gh -R o/r pr merge 4 -d"]) {
+      assert.equal(merge(c, { PR, LIVE: "2" }), "allow", c);
+      assert.equal(merge(c, { PR, LIVE: "0" }), "deny", `no required checks: ${c}`);
+      assert.equal(merge(c, { LIVE: "2" }), "deny", `unknown pull request: ${c}`);
+    }
+    for (const c of ["gh pr merge 4 --admin", "gh pr merge --merge --admin=true 4", "gh api -X PUT repos/o/r/pulls/4/merge"]) {
+      assert.equal(merge(c, { PR, LIVE: "2" }), "deny", c);
     }
   });
 
