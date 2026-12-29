@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Says whether a branch needs `pr-reviewer`, from its size and the paths it touches. It only reports, and never blocks.
+ * Says whether a branch needs `pr-reviewer`, from its size, the paths it touches and new `secret-guard: allow` comments. It only reports, and never blocks.
  * It can't see every risk: git-autopilot lists the ones that paths don't show.
  * Usage: node scripts/review-gate.mjs [base]     The base is origin's default branch unless you name one.
  */
 import { spawnSync } from "node:child_process";
+import { ALLOW_COMMENT_RE } from "../.agents/hooks/lib/secrets.mjs";
 
 export const MAX_LINES = 400;
 
@@ -12,8 +13,8 @@ export const MAX_LINES = 400;
 const GENERATED_RE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lockb?|[^/]+\.(snap|map)|[^/]+\.min\.(js|css)|[^/]+\.generated\.[^/]+)$|(^|\/)(node_modules|vendor|dist|generated|__generated__)\//i;
 const DOC_RE = /^docs\/|\.(md|mdx|txt)$/i;
 
-/** CI, deployment and the kit's own guards. */
-const RISKY_PATH_RE = /^\.(agents\/hooks|githooks|codex|circleci)([./]|$)|^\.github\/(workflows|actions)\/|^\.claude\/settings\.json$|(^|\/)(\.gitlab-ci\.ya?ml|Jenkinsfile|Dockerfile[^/]*|(docker-)?compose[^/]*\.ya?ml)$|\.(sql|tf|prisma)$/i;
+/** CI, deployment, Git hooks, and the hooks and settings of any agent tool, which all keep them in a dot folder. */
+const RISKY_PATH_RE = /^\.githooks\/|^\.(?!vscode\/|idea\/)[^/]+\/(hooks|settings|config)[./]|^\.github\/(workflows|actions)\/|(^|\/)(\.gitlab-ci\.ya?ml|Jenkinsfile|Dockerfile[^/]*|(docker-)?compose[^/]*\.ya?ml)$|\.(sql|tf|prisma)$/i;
 /** Whole words in a path, so `auth` matches src/authMiddleware.ts but not src/authors.ts. */
 const RISKY_WORDS = new Set([
   "auth", "authn", "authz", "authentication", "authorization", "oauth", "sso", "saml", "jwt", "login", "signin", "signup", "session", "sessions", "password", "passwords",
@@ -57,6 +58,9 @@ function main() {
   const reasons = [];
   if (lines > MAX_LINES) reasons.push(`${lines} changed lines (more than ${MAX_LINES})`);
   if (risky.length) reasons.push(`risky paths: ${risky.slice(0, 5).join(", ")}${risky.length > 5 ? `, and ${risky.length - 5} more` : ""}`);
+  const allowed = git("diff", "-U0", "--no-color", "--no-ext-diff", "--end-of-options", `${base}...HEAD`).stdout
+    .split("\n").filter((line) => /^\+(?!\+\+ )/.test(line) && ALLOW_COMMENT_RE.test(line)).length;
+  if (allowed) reasons.push(`${allowed} new secret-guard: allow comment(s), which turn off the secret check for a line`);
   if (!reasons.length) {
     console.log(`No review needed for size or paths (${lines} changed lines).`);
     return;

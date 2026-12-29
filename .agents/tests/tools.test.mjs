@@ -57,8 +57,9 @@ describe("run-quiet", () => {
   test("arguments with spaces and quotes arrive intact", () => {
     const dir = repo();
     write(dir, "args.js", "require('fs').writeFileSync('out.json', JSON.stringify(process.argv.slice(2)))");
-    node("scripts/run-quiet.mjs", ["t", "--", process.execPath, "args.js", "a b", 'say "hi"', "x&y"], dir);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")), ["a b", 'say "hi"', "x&y"]);
+    const args = ["a b", 'say "hi"', "x&y", 'say "x&y" | z', "%PATH%", 'up "50%" & %PATH%', "%", "x^y z", "C:\\my dir\\", 'a\\"b c', "C:\\%TEMP%\\x"];
+    node("scripts/run-quiet.mjs", ["t", "--", process.execPath, "args.js", ...args], dir);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")), args);
   });
 });
 
@@ -156,8 +157,8 @@ describe("review-gate", () => {
     assert.match(gate(change({ "src/a.js": "x\n".repeat(401) })).stdout, /^Review needed: 401 changed lines/);
   });
   test("knows risky paths by whole words, and leaves out docs", () => {
-    for (const file of [".agents/hooks/lib/commands.mjs", ".agents/hooks.json", ".githooks/pre-push", ".github/workflows/ci.yml", "db/migrations/001_init.py", "src/authMiddleware.ts", "src/OAuthClient.cs", "api/user_permissions.py", "infra/main.tf", "Dockerfile", "app/billing/page.tsx"]) assert.ok(isRisky(file), file);
-    for (const file of ["src/authors.ts", "src/design-tokens.css", "docs/wiki/deployment/inventory.md", "docs/auth.md", "README.md", ".agents/skills/git-autopilot/SKILL.md", "src/index.ts"]) assert.ok(!isRisky(file), file);
+    for (const file of [".agents/hooks/lib/commands.mjs", ".agents/hooks.json", ".claude/settings.json", ".codex/hooks.json", ".githooks/pre-push", ".github/workflows/ci.yml", "db/migrations/001_init.py", "src/authMiddleware.ts", "src/OAuthClient.cs", "api/user_permissions.py", "infra/main.tf", "Dockerfile", "app/billing/page.tsx"]) assert.ok(isRisky(file), file);
+    for (const file of ["src/authors.ts", "src/design-tokens.css", "docs/wiki/deployment/inventory.md", "docs/auth.md", "README.md", ".vscode/settings.json", ".agents/skills/git-autopilot/SKILL.md", "src/index.ts"]) assert.ok(!isRisky(file), file);
   });
   test("a file moved out of a risky folder still counts, and its lines aren't counted twice", () => {
     const dir = repo();
@@ -177,6 +178,15 @@ describe("review-gate", () => {
     const res = gate(change({ "src/auth/100%\n::error::x.js": "x\n" }), "main", { GITHUB_ACTIONS: "true" });
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /^::warning title=Review needed::Review needed: risky paths: src\/auth\/100%25\?::error::x\.js\.[^\n]*\n$/);
+  });
+  test("asks for a review of a new comment that turns off the secret check, but not of its removal", () => {
+    const line = "const id = 1; // secret-guard: allow\n";
+    const dir = change({ "src/a.js": line });
+    assert.match(gate(dir).stdout, /^Review needed: 1 new secret-guard: allow comment/);
+    git(dir, "checkout", "-qb", "feat/y");
+    write(dir, "src/a.js", "const id = 1;\n");
+    git(dir, "commit", "-qam", "remove");
+    assert.match(gate(dir, "feat/x").stdout, /^No review needed/);
   });
   test("fails on an unknown base instead of saying no review is needed", () => {
     const res = gate(repo(), "origin/nope");

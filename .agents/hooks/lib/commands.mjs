@@ -2,7 +2,7 @@
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { SECRET_NAMES_HINT, findSecret, isEnvTemplate, isSecretFile } from "./secrets.mjs";
+import { SECRET_NAMES_HINT, findSecret, isEnvTemplate, isSecretFile, isSecretGlob } from "./secrets.mjs";
 
 const PREFIX_WORDS = new Set(["sudo", "command", "exec", "nohup", "time", "if", "then", "else", "elif", "while", "do", "!", "{"]);
 const FILE_READERS = new Set(["cat", "type", "get-content", "gc", "less", "more", "head", "tail", "bat"]);
@@ -27,11 +27,45 @@ const XARGS_VAL_OPTS = new Set([
 ]);
 const ENV_VAL_OPTS = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
 
-/** Splits a command line into commands ({ words, redirects }). Quoted text stays in one word; redirects are separated. */
+/** The `$(...)` or backtick command that starts at `i` in double-quoted text, as { inner, end }, or null. */
+function substitutionAt(text, i) {
+  if (text[i] === "`") {
+    // A lone backtick is PowerShell's escape character, so the closing one has to be in the same string.
+    for (let j = i + 1; j < text.length && text[j] !== '"'; j++) {
+      if (text[j] === "\\") j++;
+      else if (text[j] === "`") return { inner: text.slice(i + 1, j), end: j };
+    }
+    return null;
+  }
+  if (text[i] !== "$" || text[i + 1] !== "(") return null;
+  let depth = 1;
+  let quote = "";
+  for (let j = i + 2; j < text.length; j++) {
+    const c = text[j];
+    if (c === "\\" && quote !== "'") j++;
+    else if (quote) { if (c === quote) quote = ""; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return { inner: text.slice(i + 2, j), end: j };
+  }
+  return null;
+}
+
+/**
+ * Splits a command line into commands ({ words, redirects }). Quoted text stays in one word; redirects are separated.
+ * A command inside double quotes, such as "$(cat x)", comes out as { inner } with its own source.
+ */
 export function parse(source) {
-  // A here-document's body is data, not commands.
-  const text = source.replace(/(?<!<)<<(?!<)-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\2(?=\r?\n|$)/g, "$3");
   const commands = [];
+  // A here-document's body is data, not commands. Unless its delimiter is quoted, the shell still runs substitutions in it.
+  const text = source.replace(/(?<!<)<<(?!<)-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n((?:[\s\S]*?\n)??)[ \t]*\2(?=\r?\n|$)/g, (_, quoted, delimiter, rest, body) => {
+    for (let i = 0; !quoted && i < body.length; i++) {
+      const found = body[i] === "\\" ? { end: i + 1 } : substitutionAt(body, i);
+      if (found?.inner) commands.push({ inner: found.inner });
+      if (found) i = found.end;
+    }
+    return rest;
+  });
   let words = [];
   let redirects = [];
   let word = null;
@@ -75,11 +109,17 @@ export function parse(source) {
   for (; i < text.length; i++) {
     const c = text[i];
     const next = text[i + 1];
-    if (quote) {
+    const found = quote === '"' && substitutionAt(text, i);
+    if (found) {
+      commands.push({ inner: found.inner });
+      word += text.slice(i, found.end + 1);
+      i = found.end;
+    } else if (quote) {
       if (c === quote) quote = "";
       else if (c === "\\" && quote === '"' && next === '"' && /(?:^|[:=])[A-Za-z]:$/.test(word) && (!text[i + 2] || /[\s;|&()<>]/.test(text[i + 2]))) {
         word += c;
       } else if (c === "\\" && quote === '"' && (next === '"' || next === "\\")) word += text[++i];
+      else if (c === "\\" && quote === '"' && (next === "$" || next === "`")) word += c + text[++i];
       else word += c;
     } else if (c === '"' || c === "'") {
       quote = c;
@@ -298,6 +338,10 @@ function checkGit(words, state) {
   const protectedSet = protectedBranches(dir, state);
   const branch = () => state.branches.get(dir) ?? git(["symbolic-ref", "--short", "HEAD"], dir) ?? "";
   const onProtected = () => protectedSet.has(branch());
+  const overwrites = (name) =>
+    protectedSet.has(name) && git(["show-ref", "--verify", `refs/heads/${name}`], dir) !== null
+      ? `Git guard: this would move or overwrite '${name}'. To update it, use \`git fetch origin ${name}:${name}\`.`
+      : null;
 
   switch (sub) {
     case "checkout":
@@ -314,6 +358,10 @@ function checkGit(words, state) {
         return null;
       }
       const created = extractBranchCreate(args);
+      if (hasFlag(args, sub === "checkout" ? "B" : "C", ["--force-create"], "bcU", CHECKOUT_VAL_OPTS)) {
+        const reason = overwrites(created);
+        if (reason) return reason;
+      }
       const pos = getPositionals(args, CHECKOUT_VAL_OPTS, "bBcCU");
       if (sub === "checkout" && !created) {
         if (pos.some((p) => /^(?:\.\/?|:\/?)$/.test(p))) {
@@ -403,6 +451,13 @@ function checkGit(words, state) {
       if (deletes && getPositionals(args).some((b) => protectedSet.has(b))) return "Git guard: the default branch must not be deleted.";
       if (hasFlag(args, "D") || (deletes && hasFlag(args, "f", ["--force"]))) {
         return "Git guard: force-deleting a branch can lose commits. `node scripts/worktree.mjs cleanup <branch>` checks first.";
+      }
+      const force = hasFlag(args, "f", ["--force"]);
+      const renames = hasFlag(args, "M") || hasFlag(args, "C") || (force && (hasFlag(args, "m", ["--move"]) || hasFlag(args, "c", ["--copy"])));
+      if (force || renames) {
+        // `-f <branch> [<start>]`, but `-M [<old>] <new>`.
+        const name = getPositionals(args).at(renames ? -1 : 0);
+        return name === branch() ? null : overwrites(name);
       }
       return null;
     }
@@ -607,6 +662,8 @@ function checkEntry({ words, redirects }, state) {
     const hasExpr = hasFlag(args, "e", ["--regexp"], "gtTABCmjef", SEARCHER_VAL_OPTS) || hasFlag(args, "f", ["--file"], "gtTABCmjef", SEARCHER_VAL_OPTS);
     const pos = getPositionals(args, SEARCHER_VAL_OPTS, "gtTABCmjef");
     files = hasExpr ? pos : pos.slice(1);
+    const globs = args.map((a, i) => /^(?:-g|--glob=|--iglob=|--include=)(.+)$/.exec(a)?.[1] ?? (/^(?:-g|--i?glob|--include)$/.test(args[i - 1]) ? a : ""));
+    if (globs.some(isSecretGlob)) return `Secret guard: refusing to search a secret file. ${SECRET_NAMES_HINT}`;
   } else if (program === "sed") {
     const hasExpr = hasFlag(args, "e", ["--expression"], "ef", SED_VAL_OPTS) || hasFlag(args, "f", ["--file"], "ef", SED_VAL_OPTS);
     const pos = getPositionals(args, SED_VAL_OPTS, "ef");
@@ -627,7 +684,8 @@ function checkEntry({ words, redirects }, state) {
 
 function checkAll(source, state) {
   for (const entry of parse(source)) {
-    const reason = checkEntry(entry, state);
+    // A substitution runs in its own shell, so a `cd` in it doesn't carry over.
+    const reason = entry.inner === undefined ? checkEntry(entry, state) : checkAll(entry.inner, { ...state });
     if (reason) return reason;
   }
   return null;

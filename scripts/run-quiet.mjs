@@ -40,8 +40,11 @@ const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 17);
 const logFile = path.join(logDir, `${label.replace(/[^A-Za-z0-9._-]+/g, "-")}-${stamp}-${process.pid}.log`);
 const relLog = path.relative(repoRoot, logFile).replace(/\\/g, "/");
 
-// Windows needs a shell to find npm.cmd and similar, and Node doesn't quote arguments for it.
-const quoteWin = (a) => (/^[\w@+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`);
+// Windows needs a shell to find npm.cmd and similar, and Node doesn't quote arguments for it. Two programs read the result:
+// cmd.exe, which doesn't know \" and would run what follows a later &, so a quote is written as "", and % goes outside the
+// quotes, where ^ stops %NAME% from being replaced; and the command itself, which needs backslashes before a quote doubled.
+const quoteWin = (a) =>
+  /^[\w@+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/(\\*)("|%|$)/g, (_, slashes, c) => slashes + slashes + { '"': '""', "%": '"^%"', "": "" }[c])}"`;
 const isWin = process.platform === "win32";
 
 const start = Date.now();
