@@ -38,11 +38,12 @@ git push -u origin HEAD          # after rebasing a pushed branch or a todo: git
 
 ## 4. Review
 1. Open the pull request with `.github/pull_request_template.md` filled in.
-2. Run `pr-reviewer` once, in a fresh subagent if your tool has them, but only if the user asks or the change is:
-   - **risky:** login or permissions, payments, stored data or migrations, security, public APIs, deployment, CI or agent hooks
-   - **large:** more than 400 changed lines, not counting lockfiles and generated files
+2. Run `node scripts/review-gate.mjs`. It checks the size and file paths, as CI does. Run `pr-reviewer` once, in a fresh subagent if your tool has them, if:
+   - the script says a review is needed,
+   - the user asks, or
+   - the change has a risk that paths don't show: login or permissions, payments, stored data, security, public APIs or deployment.
 
-   For anything else, read your own diff once and write `not needed` in the pull request.
+   Otherwise, read your own diff once and write `not needed` in the pull request.
 3. Fix what is valid. Give a reason for anything you reject. Run a second and last round only to check the fix for a `CRITICAL` or `MAJOR` finding.
 4. When checks pass, tell the user it is ready, what changed and what you didn't check.
 

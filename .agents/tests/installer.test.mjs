@@ -35,8 +35,8 @@ describe("installer", () => {
     assert.deepEqual(settings.permissions.allow, ["Bash(ls)"]);
     assert.ok(settings.permissions.deny.includes("Read(./x)") && settings.permissions.deny.length > 1 && settings.hooks.PreToolUse.length);
     assert.match(res.stdout, /Left alone[\s\S]*\.githooks\/pre-commit/);
-    assert.ok(fs.existsSync(path.join(dir, "docs/wiki/decisions/_template.md")));
-    assert.deepEqual(fs.readdirSync(path.join(dir, "docs/wiki/decisions")), ["_template.md"]);
+    assert.ok(fs.existsSync(path.join(dir, ".agents/skills/wiki-maintainer/resources/decisions/_template.md")));
+    assert.ok(!fs.existsSync(path.join(dir, "docs/wiki/decisions")), "pages without content wait until there is some");
     assert.ok(fs.existsSync(path.join(dir, ".agents/kit-manifest.json")));
 
     git(dir, "add", ".");
@@ -147,7 +147,7 @@ describe("installer", () => {
     assert.equal(res.status, 0, res.stderr);
     for (const f of [".agents/hooks/context_watchdog.mjs", ".agents/skills/context-hygiene", "scripts/harvest-debt.mjs"]) assert.ok(!has(dir, f), f);
     for (const f of [".agents/skills/ui-option-picker/SKILL.md", ".agents/skills/ui-option-picker/my-notes.md", ".agents/skills/my-skill/SKILL.md", "scripts/mine.mjs", "docs/wiki/log.md", "README.md"]) assert.ok(has(dir, f), f);
-    assert.ok(!has(dir, "docs/wiki/glossary.md"), "an upgrade adds no wiki pages");
+    assert.ok(!has(dir, "docs/wiki/todo.md"), "an upgrade adds no wiki pages");
     assert.deepEqual(Object.keys(json(dir, ".agents/hooks.json")).sort(), ["mine", "workflow-guard"]);
     assert.deepEqual(json(dir, ".claude/settings.json").hooks.UserPromptSubmit, [{ hooks: [{ type: "command", command: "echo mine" }] }]);
     assert.deepEqual(Object.keys(json(dir, ".codex/hooks.json").hooks), ["PreToolUse"]);

@@ -2,7 +2,7 @@
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { findSecret, isEnvTemplate, isSecretFile } from "./secrets.mjs";
+import { SECRET_NAMES_HINT, findSecret, isEnvTemplate, isSecretFile } from "./secrets.mjs";
 
 const PREFIX_WORDS = new Set(["sudo", "command", "exec", "nohup", "time", "if", "then", "else", "elif", "while", "do", "!", "{"]);
 const FILE_READERS = new Set(["cat", "type", "get-content", "gc", "less", "more", "head", "tail", "bat"]);
@@ -496,7 +496,7 @@ function checkCopy(args, dir) {
   const sources = dest ? pos : pos.slice(0, -1);
   const target = dest ?? (pos.length >= 2 ? pos[pos.length - 1] : null);
   if (sources.some((s) => isBlockedSecretFile(s, dir))) {
-    return "Secret guard: refusing to read a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
+    return `Secret guard: refusing to read a secret file. ${SECRET_NAMES_HINT}`;
   }
   if (target && isBlockedSecretFile(target, dir)) {
     if (sources.length > 0 && sources.every(isEnvTemplate)) return null;
@@ -531,7 +531,7 @@ function psSelectStringFiles(args) {
 
 function checkEntry({ words, redirects }, state) {
   if (redirects.some((r) => isBlockedSecretFile(r.target, state.dir))) {
-    return "Secret guard: refusing to read or write a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
+    return `Secret guard: refusing to read or write a secret file. ${SECRET_NAMES_HINT}`;
   }
 
   const list = [...words];
@@ -579,7 +579,7 @@ function checkEntry({ words, redirects }, state) {
   if (program === "source" || list[0] === ".") {
     const target = getPositionals(args)[0];
     if (target && isBlockedSecretFile(target, state.dir)) {
-      return "Secret guard: refusing to read a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
+      return `Secret guard: refusing to read a secret file. ${SECRET_NAMES_HINT}`;
     }
     return null;
   }
@@ -617,7 +617,7 @@ function checkEntry({ words, redirects }, state) {
     files = hasFile ? pos : pos.slice(1);
   }
   if (files.some((f) => isBlockedSecretFile(f, state.dir))) {
-    return "Secret guard: refusing to read a secret file. Use the names in .env.example or docs/wiki/deployment/inventory.md.";
+    return `Secret guard: refusing to read a secret file. ${SECRET_NAMES_HINT}`;
   }
 
   if (program === "git") return checkGit(args, state);

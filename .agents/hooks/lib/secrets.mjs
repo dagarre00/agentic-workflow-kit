@@ -1,5 +1,7 @@
 /** Single source of truth for secret detection: used by the agent hook, the Git pre-commit hook, CI and wiki-lint. */
 
+export const SECRET_NAMES_HINT = "Use the names in .env.example, or in docs/wiki/deployment/inventory.md if the project has one.";
+
 const ALLOW_COMMENT_RE = /(?:\/\/|#|\/\*|<!--|--)\s*secret-guard:\s*allow\b/i;
 
 const SECRET_PATTERNS = [

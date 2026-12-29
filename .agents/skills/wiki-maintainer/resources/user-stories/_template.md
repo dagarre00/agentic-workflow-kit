@@ -6,7 +6,7 @@ sources: []
 
 # `US-001`: `<Short Imperative Title>`
 
-- **Persona:** `[Persona Template](../personas/_template.md)`
+- **Persona:** `[<Persona Name>](../personas/<name>.md)`
 - **Linked FRs:** `FR-001`
 - **Status:** `Draft | Ready | In Progress | Shipped`
 - **PR / Branch:** `—`

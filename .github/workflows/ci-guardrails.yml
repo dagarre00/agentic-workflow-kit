@@ -26,6 +26,7 @@ jobs:
         with:
           node-version: "22"
 
+      # Setup ends with doctor.mjs, which also runs wiki-lint.mjs, so a broken link in docs/wiki fails here.
       - name: Set up and check (Unix)
         if: runner.os != 'Windows'
         run: ./scripts/init-workflow.sh
@@ -40,6 +41,13 @@ jobs:
         if: github.event.repository.name == 'agentic-workflow-kit'
         shell: bash
         run: node --test .agents/tests/*.test.mjs
+
+      # Only warns. The review comes after the pull request is open, and the person who merges decides.
+      - name: Flag a risky or large change for review
+        if: github.event_name == 'pull_request' && runner.os != 'Windows'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/review-gate.mjs "origin/$BASE_REF"
 
       - name: Scan the change for secrets
         shell: bash

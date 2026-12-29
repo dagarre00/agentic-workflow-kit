@@ -17,7 +17,7 @@ Read `docs/wiki/index.md` first, so you don't ask what is already settled. Start
 - Give each interview its own `id`. The browser saves answers under it.
 
 **UI options:** `resources/ui-picker-template.html`, saved as `docs/raw/ui-reviews/YYYY-MM-DD-<screen>.html`
-- Read `docs/wiki/design-system.md` and the user story. Reuse house components.
+- Read the design system and the user story, if `index.md` lists them. Reuse house components.
 - Build 2-4 working variants, each in `<template data-variant="A">`. They should differ in layout, navigation, density or flow, not just color.
 - Use realistic text, interactive states, contrast of at least 4.5:1, visible focus and text of at least 12px.
 
