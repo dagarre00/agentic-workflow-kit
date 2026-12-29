@@ -39,12 +39,13 @@ function matchesPatterns(branch, patterns) {
   return matched;
 }
 
+/** `[a, b]` or a single `a`. */
+const parseInlineList = (text) => text.replace(/^\[|\]$/g, "").split(",").map((s) => s.trim()).filter(Boolean);
+
 function parseYamlList(lines, startIdx, keyIndent) {
   const line = lines[startIdx];
   const after = line.slice(line.indexOf(":") + 1).replace(/#.*$/, "").trim();
-  if (after.startsWith("[") && after.endsWith("]")) {
-    return after.slice(1, -1).split(",").map((s) => s.trim()).filter(Boolean);
-  }
+  if (after) return parseInlineList(after);
   const items = [];
   for (let i = startIdx + 1; i < lines.length; i++) {
     const cur = lines[i];
@@ -57,7 +58,10 @@ function parseYamlList(lines, startIdx, keyIndent) {
   return items;
 }
 
-/** True when a GitHub Actions workflow's `on.pull_request` trigger runs for PRs targeting `branch`. */
+/**
+ * True when a GitHub Actions workflow's `on.pull_request` trigger runs for every PR targeting `branch`.
+ * With a `paths` filter some PRs would never get the required checks, so they could never be merged.
+ */
 export function ciCoversBranch(yaml, branch) {
   const lines = yaml.replace(/\r\n/g, "\n").split("\n");
   const onIdx = lines.findIndex((l) => /^on\s*:/.test(l));
@@ -92,20 +96,19 @@ export function ciCoversBranch(yaml, branch) {
   }
   if (prIdx < 0) return false;
   const prInline = lines[prIdx].slice(lines[prIdx].indexOf(":") + 1).replace(/#.*$/, "").trim();
-  if (prInline === "{}" || prInline === "null") return true;
-
-  let branches = null;
-  let branchesIgnore = null;
+  const filters = new Map();
+  for (const [, key, value] of prInline.matchAll(/([\w-]+)\s*:\s*(\[[^\]]*\]|[^,{}]+)/g)) filters.set(key, parseInlineList(value.trim()));
   for (let i = prIdx + 1; i < lines.length; i++) {
     const cur = lines[i];
     if (!cur.trim() || cur.trim().startsWith("#")) continue;
     const indent = cur.search(/\S/);
     if (indent <= childIndent) break;
-    if (/^\s*branches\s*:/.test(cur)) branches = parseYamlList(lines, i, indent);
-    else if (/^\s*branches-ignore\s*:/.test(cur)) branchesIgnore = parseYamlList(lines, i, indent);
+    const key = /^\s*(branches|branches-ignore|paths|paths-ignore)\s*:/.exec(cur)?.[1];
+    if (key) filters.set(key, parseYamlList(lines, i, indent));
   }
-  if (branches !== null) return matchesPatterns(branch, branches);
-  if (branchesIgnore !== null) return !matchesPatterns(branch, branchesIgnore);
+  if (filters.has("paths") || filters.has("paths-ignore")) return false;
+  if (filters.has("branches")) return matchesPatterns(branch, filters.get("branches"));
+  if (filters.has("branches-ignore")) return !matchesPatterns(branch, filters.get("branches-ignore"));
   return true;
 }
 
@@ -192,8 +195,8 @@ function main() {
   const ciYaml = fs.readFileSync(ciPath, "utf8");
   if (!ciCoversBranch(ciYaml, repo.default_branch)) {
     throw new Error(
-      `.github/workflows/ci-guardrails.yml does not run on pull requests to '${repo.default_branch}'. ` +
-      `Update its on.pull_request trigger to cover '${repo.default_branch}' and push it first so pull requests aren't locked.`
+      `.github/workflows/ci-guardrails.yml does not run on every pull request to '${repo.default_branch}'. ` +
+      `Update its on.pull_request trigger to cover '${repo.default_branch}', without a paths filter, and push it first so pull requests aren't locked.`
     );
   }
 

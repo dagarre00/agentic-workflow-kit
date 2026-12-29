@@ -39,7 +39,8 @@ function writePointer(shared, name, at) {
   if (!fs.existsSync(file)) return;
   const frontmatter = /^---\r?\n[\s\S]*?\r?\n---(?=\r?\n|$)/.exec(fs.readFileSync(file, "utf8"))?.[0] ?? `---\nname: ${name}\n---`;
   fs.mkdirSync(at, { recursive: true });
-  fs.writeFileSync(path.join(at, "SKILL.md"), `${frontmatter}\n${POINTER_MARK}\nRead \`.agents/skills/${name}/SKILL.md\` in the project folder and follow it. Paths in it start from its own folder.\n`);
+  const pointer = `Read \`.agents/skills/${name}/SKILL.md\` in the project folder and follow it. Paths in it start from its own folder.`;
+  fs.writeFileSync(path.join(at, "SKILL.md"), `${frontmatter}\n${POINTER_MARK}\n${pointer}\n`);
 }
 
 /** True for a folder that holds only a pointer file. */
@@ -48,8 +49,10 @@ function isPointer(at) {
   return fs.existsSync(file) && fs.readdirSync(at).length === 1 && fs.readFileSync(file, "utf8").includes(POINTER_MARK);
 }
 
-const tracksLink = (root, rel) =>
-  spawnSync("git", ["ls-files", "-s", "--", rel], { cwd: root, encoding: "utf8", windowsHide: true }).stdout?.split("\n").some((line) => line.startsWith("120000 ") && line.endsWith(`\t${rel}`)) ?? false;
+function tracksLink(root, rel) {
+  const listed = spawnSync("git", ["ls-files", "-s", "--", rel], { cwd: root, encoding: "utf8", windowsHide: true }).stdout ?? "";
+  return listed.split("\n").some((line) => line.startsWith("120000 ") && line.endsWith(`\t${rel}`));
+}
 
 function excludeFileOf(root) {
   const gitDir = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8", windowsHide: true });

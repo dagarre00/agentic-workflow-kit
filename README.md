@@ -19,6 +19,8 @@ It works the same in **Google Antigravity**, **Claude Code** and **OpenAI Codex*
 ### New project
 Click **Use this template** on GitHub, clone the result, remove the `<!-- kit-only:start -->` block from `AGENTS.md` (and replace `README.md` with your own), then run the setup below.
 
+Put your test commands in the "Test the project" step of `.github/workflows/ci-guardrails.yml`. Agents may merge once CI passes, so without them a green pull request only means that the kit's own checks passed. `doctor` warns until you do.
+
 ### Existing project (or upgrading)
 From a clone of this kit:
 ```bash
@@ -85,6 +87,8 @@ One part clearly saves tokens: `run-quiet` cut a passing test run from 13,517 to
 Rules live in shared files. The parts specific to one tool are `.agents/hooks/lib/harness.mjs`, `scripts/lib/link-skills.mjs` and these configs: `.agents/hooks.json` (Antigravity), `.claude/settings.json` (Claude Code) and `.codex/` (Codex).
 
 **Template repo rule:** This repository is a starter template. Keep `docs/wiki/`, `docs/raw/`, and `AGENTS.md` free of kit-specific ADRs, interview archives, project rules, or wiki entries. Record kit design changes in commits and pull requests instead.
+
+The guard is for accidents. Before adding a case to `.agents/hooks/lib/commands.mjs`, check that an agent would really run that command. The Git hooks and GitHub cover the rest.
 
 After a change, run the tests. While working, run only the file you need, such as `guard.test.mjs`:
 ```bash

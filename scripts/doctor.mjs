@@ -40,6 +40,7 @@ const HARNESSES = [
       write_file: { Path: inRoot(".env"), Content: "A=1" },
       edit_file: { Path: inRoot(".env"), Target: "A=0", Replacement: "A=1" },
       view_file: { AbsolutePath: inRoot(".env") },
+      grep_search: { SearchPath: inRoot(".env"), Query: "A" },
       write_to_file: { TargetFile: inRoot(".env"), CodeContent: "A=1" },
       replace_file_content: { TargetFile: inRoot(".env"), ReplacementContent: "A=1" },
       multi_replace_file_content: { TargetFile: inRoot(".env"), ReplacementChunks: [{ ReplacementContent: "A=1" }] },
@@ -109,7 +110,9 @@ for (const harness of HARNESSES) {
     continue;
   }
   const missed = Object.entries(harness.tools).filter(([tool, args]) => !guardBlocks(harness, tool, args)).map(([tool]) => tool);
-  check(!missed.length, `${harness.name}: blocks pushes to main and .env access${missed.length ? ` (not guarded: ${missed.join(", ")})` : ""}`, `Compare ${harness.file} and .agents/hooks/lib/harness.mjs with the kit's copies.`);
+  const gaps = missed.length ? ` (not guarded: ${missed.join(", ")})` : "";
+  const fix = `Compare ${harness.file} and .agents/hooks/lib/harness.mjs with the kit's copies.`;
+  check(!missed.length, `${harness.name}: blocks pushes to main and .env access${gaps}`, fix);
 }
 const agy = HARNESSES[0];
 check(!guardBlocks(agy, "run_command", { CommandLine: "git status" }), "Ordinary commands are allowed");
@@ -121,13 +124,16 @@ if (hooksPath && hooksPath !== ".githooks") {
   const hookDirs = [hooksPath, path.dirname(hooksPath)].map((d) => path.resolve(root, d));
   const scans = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-commit"), /\bscan-secrets(?:\.mjs)?\b/));
   check(scans, `Your own hooks (${hooksPath}) run the secret check`, "Add an active line to your pre-commit hook: node scripts/scan-secrets.mjs --staged");
-  const blocksMainPush = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-push"), /\.githooks[/\\]pre-push|refs\/heads\/(?:main|master)|\bmain\b/));
+  const pushRule = /\.githooks[/\\]pre-push|refs\/heads\/(?:main|master)|\bmain\b/;
+  const blocksMainPush = hookDirs.some((d) => hasActiveHookLine(path.join(d, "pre-push"), pushRule));
   check(blocksMainPush, `Your own hooks (${hooksPath}) guard pushes to main`, "Call .githooks/pre-push from your pre-push hook (or reject pushes to refs/heads/main).");
 } else {
   check(hooksPath === ".githooks", "Git uses .githooks in this clone", "Run: node scripts/init-workflow.mjs");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "kit-doctor-"));
   try {
-    const git = (...args) => run("git", ["-c", "user.name=doctor", "-c", "user.email=doctor@localhost", "-c", "commit.gpgsign=false", "-c", `core.hooksPath=${inRoot(".githooks").replace(/\\/g, "/")}`, ...args], { cwd: temp }).status === 0;
+    const hooks = inRoot(".githooks").replace(/\\/g, "/");
+    const config = ["user.name=doctor", "user.email=doctor@localhost", "commit.gpgsign=false", `core.hooksPath=${hooks}`].flatMap((c) => ["-c", c]);
+    const git = (...args) => run("git", [...config, ...args], { cwd: temp }).status === 0;
     git("init", "-q", "-b", "main");
     fs.writeFileSync(path.join(temp, "ok.txt"), "fine\n");
     git("add", ".");
@@ -166,16 +172,23 @@ const frontmatter = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n
 const broken = skills.filter((name) => {
   const file = path.join(skillsDir, name, "SKILL.md");
   const linked = inRoot(".claude", "skills", name, "SKILL.md");
-  return !fs.existsSync(file) || !fs.existsSync(linked) || !new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`).test(fs.readFileSync(file, "utf8")) || frontmatter(file) !== frontmatter(linked);
+  if (!fs.existsSync(file) || !fs.existsSync(linked)) return true;
+  const [open, firstKey] = frontmatter(file).split("\n");
+  return open !== "---" || firstKey !== `name: ${name}` || frontmatter(file) !== frontmatter(linked);
 });
-check(skills.length > 0 && !broken.length, `Every tool can load the ${skills.length} skills${broken.length ? ` (broken: ${broken.join(", ")})` : ""}`, "Run: node scripts/init-workflow.mjs");
+const brokenList = broken.length ? ` (broken: ${broken.join(", ")})` : "";
+check(skills.length > 0 && !broken.length, `Every tool can load the ${skills.length} skills${brokenList}`, "Run: node scripts/init-workflow.mjs");
 const scripts = ["init-workflow", "protect-main", "review-gate", "run-quiet", "scan-secrets", "wiki-lint", "worktree", "lib/link-skills", "lib/todo"];
 const badScripts = scripts.filter((s) => run(process.execPath, ["--check", inRoot("scripts", `${s}.mjs`)]).status !== 0);
 check(!badScripts.length, `Scripts are present${badScripts.length ? ` (missing or broken: ${badScripts.join(", ")})` : ""}`);
 check(findSecret("password: correct-horse-battery-staple", "docs/wiki/deployment/inventory.md") !== null, "Secret values in inventory.md are recognised");
 const ciDir = inRoot(".github", "workflows");
-const ci = fs.existsSync(ciDir) && fs.readdirSync(ciDir).some((f) => fs.readFileSync(path.join(ciDir, f), "utf8").includes("scan-secrets.mjs"));
-check(ci, "A CI workflow runs the secret check", "Restore .github/workflows/ci-guardrails.yml.");
+const workflows = fs.existsSync(ciDir) ? fs.readdirSync(ciDir).map((f) => fs.readFileSync(path.join(ciDir, f), "utf8")) : [];
+check(workflows.some((text) => text.includes("scan-secrets.mjs")), "A CI workflow runs the secret check", "Restore .github/workflows/ci-guardrails.yml.");
+if (!isKitRepo && workflows.some((text) => text.includes("title=CI doesn't run the project's tests"))) {
+  console.log("  [WARN] CI doesn't run this project's tests, so a green pull request doesn't show that the project still works.");
+  console.log("         Add them to the \"Test the project\" step in .github/workflows/ci-guardrails.yml. Until then, a person merges.");
+}
 const lint = run(process.execPath, [inRoot("scripts", "wiki-lint.mjs")]);
 check(lint.status === 0, `Docs: ${lint.stdout.trim().split("\n")[0]}`, lint.stderr.trim());
 

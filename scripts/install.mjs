@@ -102,8 +102,8 @@ function isUnedited(rel) {
   return prevManifest?.files?.[rel] === hashBuffer(buf) || matchesKitHistory(rel, buf, kitHistory);
 }
 const inTarget = (rel) => fs.lstatSync(path.join(target, rel), { throwIfNoEntry: false });
-const isUpgrade = Boolean(prevManifest) || ["mjs", "py"].some((ext) => inTarget(`.agents/hooks/pre_tool_use.${ext}`));
-const keepReminder = ["mjs", "py"].map((ext) => `.agents/hooks/context_watchdog.${ext}`).some((rel) => inTarget(rel) && !isUnedited(rel));
+// A project made with "Use this template" has the kit, but no manifest.
+const isUpgrade = Boolean(prevManifest) || Boolean(inTarget(".agents/hooks/pre_tool_use.mjs"));
 // After the first install the wiki belongs to the project, so an upgrade must not add, change or remove its pages.
 const wikiIsTheirs = isUpgrade && Boolean(inTarget("docs/wiki/index.md"));
 
@@ -117,77 +117,31 @@ const START = "<!-- agentic-workflow-kit:start -->";
 const END = "<!-- agentic-workflow-kit:end -->";
 const append = (theirs, addition) => `${theirs.trimEnd()}\n\n${addition.trim()}\n`;
 
-function kitHookId(value) {
-  if (typeof value === "string") {
-    const m = /\b(pre_tool_use|context_watchdog)\.(?:mjs|py)\b/.exec(value);
-    return m ? m[1] : null;
-  }
-  if (!value || typeof value !== "object") return null;
-  for (const v of Object.values(value)) {
-    const id = kitHookId(v);
-    if (id) return id;
-  }
-  return null;
-}
+/** True for a hook, or a group of hooks, that runs the kit's guard. */
+const isKitHook = (value) => JSON.stringify(value ?? null).includes("pre_tool_use.mjs");
 
+/** Puts the kit's current hook where the project has an older one, and keeps the project's own hooks. */
 function mergeHookArray(theirs, ours) {
-  const oursById = new Map();
-  for (const item of ours) {
-    const id = kitHookId(item);
-    if (id) oursById.set(id, item);
-  }
-  const placed = new Set();
+  const kitGroup = ours.find(isKitHook);
   const out = [];
   for (const item of theirs) {
-    const id = kitHookId(item);
-    if (id && oursById.has(id)) {
-      if (!placed.has(id)) {
-        out.push(oursById.get(id));
-        placed.add(id);
-      }
-      if (Array.isArray(item?.hooks)) {
-        const extra = item.hooks.filter((h) => !kitHookId(h));
-        if (extra.length) out.push({ ...item, hooks: extra });
-      }
-      continue;
-    }
-    out.push(item);
-  }
-  const seen = new Set(out.map((v) => JSON.stringify(v)));
-  for (const item of ours) {
-    const id = kitHookId(item);
-    if (id && placed.has(id)) continue;
-    const key = JSON.stringify(item);
-    if (!seen.has(key)) {
+    if (!isKitHook(item)) {
       out.push(item);
-      seen.add(key);
-    }
-  }
-  return out;
-}
-
-/** Drops the retired context reminder from a map of hook events, unless the project customized that script. */
-function withoutReminder(events) {
-  const isReminder = (hook) => kitHookId(hook?.command) === "context_watchdog";
-  const out = {};
-  for (const [event, groups] of Object.entries(events ?? {})) {
-    if (keepReminder || !Array.isArray(groups) || !groups.some((g) => isReminder(g) || g?.hooks?.some?.(isReminder))) {
-      out[event] = groups;
       continue;
     }
-    const kept = groups
-      .filter((g) => !isReminder(g))
-      .map((g) => (g?.hooks?.some?.(isReminder) ? { ...g, hooks: g.hooks.filter((h) => !isReminder(h)) } : g))
-      .filter((g) => !Array.isArray(g?.hooks) || g.hooks.length);
-    if (kept.length) out[event] = kept;
+    if (!out.includes(kitGroup)) out.push(kitGroup);
+    const own = Array.isArray(item?.hooks) ? item.hooks.filter((hook) => !isKitHook(hook)) : [];
+    if (own.length) out.push({ ...item, hooks: own });
   }
-  return out;
+  if (!out.includes(kitGroup)) out.push(kitGroup);
+  const seen = new Set(out.map((v) => JSON.stringify(v)));
+  return [...out, ...ours.filter((v) => !isKitHook(v) && !seen.has(JSON.stringify(v)))];
 }
 
 /** Adds missing keys and list items. Replaces the kit's own hook entries in place instead of duplicating them. */
 function mergeJson(theirs, ours) {
   if (Array.isArray(theirs) && Array.isArray(ours)) {
-    if (ours.some((v) => kitHookId(v))) return mergeHookArray(theirs, ours);
+    if (ours.some(isKitHook)) return mergeHookArray(theirs, ours);
     const seen = new Set(theirs.map((v) => JSON.stringify(v)));
     return [...theirs, ...ours.filter((v) => !seen.has(JSON.stringify(v)))];
   }
@@ -198,52 +152,9 @@ function mergeJson(theirs, ours) {
   return out;
 }
 
-const GUARD_REL = ".agents/hooks/lib/commands.mjs";
-const guardDecidesMerges = () => Boolean(inTarget(GUARD_REL)) && read(path.join(target, GUARD_REL)).includes("function checkMerge(");
-const guardDecidedMerges = guardDecidesMerges();
-
-function mergeClaudeSettings(theirsText, oursText) {
+function mergeJsonFile(theirsText, oursText) {
   const theirs = JSON.parse(theirsText);
-  const ours = JSON.parse(oursText);
-  const hadKit = Boolean(prevManifest) || Boolean(kitHookId(theirs));
-  const merged = mergeJson(theirs.hooks ? { ...theirs, hooks: withoutReminder(theirs.hooks) } : theirs, ours);
-  // Earlier kit versions put Read(./.env.*) in deny, which blocks .env.example and fails kit tests.
-  if (hadKit && Array.isArray(merged.permissions?.deny)) {
-    merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => r !== "Read(./.env.*)") };
-  }
-  // They also denied every merge, which the guard now decides. Only the upgrade that brings that guard removes the rule:
-  // after that it is the project's own, and an edited guard that was left alone may not check merges at all.
-  const bringsGuard = !guardDecidedMerges && (guardDecidesMerges() || (dryRun && done.updated.includes(GUARD_REL)));
-  if (hadKit && bringsGuard && merged.permissions?.deny?.includes?.("Bash(gh pr merge *)")) {
-    merged.permissions = { ...merged.permissions, deny: merged.permissions.deny.filter((r) => r !== "Bash(gh pr merge *)") };
-    console.log("Agents may now merge pull requests where GitHub requires passing checks. To keep that for people, add \"Bash(gh pr merge *)\" back to deny in .claude/settings.json.");
-  }
-  return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
-}
-
-function mergeAgyHooks(theirsText, oursText) {
-  const theirs = JSON.parse(theirsText);
-  const ours = JSON.parse(oursText);
-  const base = { ...theirs };
-  if ("workflow-guard-and-rtk" in base && "workflow-guard" in ours) {
-    if (!("workflow-guard" in base)) base["workflow-guard"] = base["workflow-guard-and-rtk"];
-    delete base["workflow-guard-and-rtk"];
-  }
-  for (const [name, entry] of Object.entries(base)) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const rest = withoutReminder(entry);
-    if (Object.keys(rest).length === Object.keys(entry).length) base[name] = rest;
-    else if (Object.keys(rest).some((key) => key !== "enabled")) base[name] = rest;
-    else delete base[name];
-  }
-  const merged = mergeJson(base, ours);
-  return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
-}
-
-function mergeCodexHooks(theirsText, oursText) {
-  const theirs = JSON.parse(theirsText);
-  const ours = JSON.parse(oursText);
-  const merged = mergeJson(theirs.hooks ? { ...theirs, hooks: withoutReminder(theirs.hooks) } : theirs, ours);
+  const merged = mergeJson(theirs, JSON.parse(oursText));
   return JSON.stringify(merged) === JSON.stringify(theirs) ? theirsText : `${JSON.stringify(merged, null, 2)}\n`;
 }
 
@@ -308,9 +219,9 @@ const MERGERS = {
   "CLAUDE.md": (theirs) => (/^@AGENTS\.md$/m.test(theirs) ? theirs : append(theirs, "@AGENTS.md")),
   ".gitignore": mergeGitignore,
   ".gitattributes": addLines,
-  ".claude/settings.json": mergeClaudeSettings,
-  ".agents/hooks.json": mergeAgyHooks,
-  ".codex/hooks.json": mergeCodexHooks,
+  ".claude/settings.json": mergeJsonFile,
+  ".agents/hooks.json": mergeJsonFile,
+  ".codex/hooks.json": mergeJsonFile,
 };
 
 const SKIP = /^(README\.md|LICENSE.*|\.claude\/skills|\.agents\/kit-manifest\.json|docs\/raw\/interviews\/\d.*|docs\/wiki\/decisions\/ADR-\d+.*\.md)$/;
@@ -399,7 +310,8 @@ const found = new Map();
 function mentions(name) {
   if (!found.has(name)) {
     // These settings stop a user's own Git config from breaking the search. Exit code 1 means nothing was found.
-    const res = spawnSync("git", ["-c", "submodule.recurse=false", "grep", "--no-color", "-lzIF", "--untracked", "-e", name], { cwd: target, encoding: "utf8", windowsHide: true });
+    const search = ["-c", "submodule.recurse=false", "grep", "--no-color", "-lzIF", "--untracked", "-e", name];
+    const res = spawnSync("git", search, { cwd: target, encoding: "utf8", windowsHide: true });
     found.set(name, res.status === 0 || res.status === 1 ? res.stdout.split("\0") : ["something (couldn't search the project)"]);
   }
   return found.get(name).filter((rel) => {
@@ -419,8 +331,10 @@ for (let size = -1; size !== keptRetired.size; ) {
 const outdated = [];
 for (const [unit, files] of retired) {
   const dir = path.join(target, unit);
-  const onDisk = files[0] === unit ? files : fs.readdirSync(dir, { recursive: true }).map((name) => `${unit}/${name.replace(/\\/g, "/")}`).filter((rel) => !inTarget(rel).isDirectory());
-  const skillGone = files[0] !== unit && !fs.existsSync(path.join(kit, unit, "SKILL.md"));
+  const isSkill = files[0] !== unit;
+  const inSkill = () => fs.readdirSync(dir, { recursive: true }).map((name) => `${unit}/${name.replace(/\\/g, "/")}`);
+  const onDisk = isSkill ? inSkill().filter((rel) => !inTarget(rel).isDirectory()) : files;
+  const skillGone = isSkill && !fs.existsSync(path.join(kit, unit, "SKILL.md"));
   const usedIn = mentions(path.basename(unit));
   const code = callers(unit, files);
   const inUse = code.length > 0 || configTexts.some((text) => text.includes(path.basename(unit)));

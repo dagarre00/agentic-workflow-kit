@@ -102,9 +102,13 @@ function scanFilesAndPatch(filesOut, patchBuf, prefix = "") {
   }
 }
 
+// Everything that adds content. T is a changed type, such as a link that became a file.
+const ADDED = "--diff-filter=ACMRT";
+const PATCH_OPTIONS = ["-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", ADDED];
+
 function scanDiff(diffRange) {
-  const files = runGit(["diff", ...diffRange, "--name-only", "--diff-filter=ACMR", "-z"]).stdout;
-  const patch = runGit(["diff", ...diffRange, "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-filter=ACMR"], { raw: true }).stdout;
+  const files = runGit(["diff", ...diffRange, "--name-only", ADDED, "-z"]).stdout;
+  const patch = runGit(["diff", ...diffRange, ...PATCH_OPTIONS], { raw: true }).stdout;
   scanFilesAndPatch(files, patch);
 }
 
@@ -113,8 +117,9 @@ function scanCommits(revRange) {
   if (list.status !== 0) return;
   const commits = list.stdout.split(/\r?\n/).filter(Boolean);
   for (const sha of commits) {
-    const files = runGit(["diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "--diff-filter=ACMR", "-z", sha]).stdout;
-    const patch = runGit(["diff-tree", "--root", "-r", "--no-commit-id", "-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-filter=ACMR", sha], { raw: true }).stdout;
+    const diffTree = ["diff-tree", "--root", "-r", "--no-commit-id"];
+    const files = runGit([...diffTree, "--name-only", ADDED, "-z", sha]).stdout;
+    const patch = runGit([...diffTree, "-p", ...PATCH_OPTIONS, sha], { raw: true }).stdout;
     const short = sha.slice(0, 8);
     const before = problems.size;
     scanFilesAndPatch(files, patch, `${short} `);
@@ -148,6 +153,7 @@ if (!range.includes("--staged") && !range.includes("--cached")) {
 if (problems.size) {
   console.error("ERROR [scan-secrets]: blocked.");
   for (const p of problems) console.error(`  ${p}`);
-  console.error("Keep secret names in docs/wiki/deployment/inventory.md and the values in your vault. For a reviewed false positive, add a comment with `secret-guard: allow` on that line.");
+  console.error("Keep secret names in docs/wiki/deployment/inventory.md and the values in your vault.");
+  console.error("For a reviewed false positive, add a comment with `secret-guard: allow` on that line.");
   process.exit(1);
 }

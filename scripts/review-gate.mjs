@@ -6,31 +6,39 @@
  * Usage: node scripts/review-gate.mjs [base]     The base is origin's default branch unless you name one.
  */
 import { spawnSync } from "node:child_process";
+import { ALLOW_COMMENT_RE } from "../.agents/hooks/lib/secrets.mjs";
 
 export const MAX_LINES = 400;
 
 /** Files that nobody writes by hand, so their size says nothing. */
-const GENERATED_RE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lockb?|[^/]+\.(snap|map)|[^/]+\.min\.(js|css)|[^/]+\.generated\.[^/]+)$|(^|\/)(node_modules|vendor|dist|generated|__generated__)\//i;
+const GENERATED_RES = [
+  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lockb?)$/i,
+  /\.(snap|map|min\.(js|css)|generated\.[^/]+)$/i,
+  /(^|\/)(node_modules|vendor|dist|generated|__generated__)\//i,
+];
 const DOC_RE = /^docs\/|\.(md|mdx|txt)$/i;
 const TEST_RE = /(^|\/)(tests?|__tests__|specs?|e2e)\/|[._-](test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$/i;
 /** Only code counts towards the size. */
-const countsForSize = (file) => ![GENERATED_RE, DOC_RE, TEST_RE].some((re) => re.test(file));
-
-/** As in secrets.mjs, but not imported: an upgrade can leave a project with an older one. */
-const ALLOW_COMMENT_RE = /(?:\/\/|#|\/\*|<!--|--)\s*secret-guard:\s*allow\b/i;
+const countsForSize = (file) => ![...GENERATED_RES, DOC_RE, TEST_RE].some((re) => re.test(file));
 
 /** CI, deployment, Git hooks, and the hooks and settings of any agent tool, which all keep them in a dot folder. */
-const RISKY_PATH_RE = /^\.githooks\/|^\.(?!vscode\/|idea\/)[^/]+\/(hooks|settings|config)[./]|^\.github\/(workflows|actions)\/|(^|\/)(\.gitlab-ci\.ya?ml|Jenkinsfile|Dockerfile[^/]*|(docker-)?compose[^/]*\.ya?ml)$|\.(sql|tf|prisma)$/i;
+const RISKY_PATH_RES = [
+  /^\.githooks\/|^\.github\/(workflows|actions)\//i,
+  /^\.(?!vscode\/|idea\/)[^/]+\/(hooks|settings|config)[./]/i,
+  /(^|\/)(\.gitlab-ci\.ya?ml|Jenkinsfile|Dockerfile[^/]*|(docker-)?compose[^/]*\.ya?ml)$/i,
+  /\.(sql|tf|prisma)$/i,
+];
 /** Whole words in a path, so `auth` matches src/authMiddleware.ts but not src/authors.ts. */
 const RISKY_WORDS = new Set([
-  "auth", "authn", "authz", "authentication", "authorization", "oauth", "sso", "saml", "jwt", "login", "signin", "signup", "session", "sessions", "password", "passwords",
+  "auth", "authn", "authz", "authentication", "authorization", "oauth", "sso", "saml", "jwt",
+  "login", "signin", "signup", "session", "sessions", "password", "passwords",
   "permission", "permissions", "rbac", "acl", "security", "crypto", "encryption", "payment", "payments", "billing", "checkout",
   "migration", "migrations", "schema", "schemas", "webhook", "webhooks", "deploy", "deployment", "terraform", "kubernetes", "k8s", "helm",
 ]);
 
 export function isRisky(file) {
-  if (RISKY_PATH_RE.test(file)) return true;
-  if (DOC_RE.test(file) || GENERATED_RE.test(file)) return false;
+  if (RISKY_PATH_RES.some((re) => re.test(file))) return true;
+  if ([DOC_RE, ...GENERATED_RES].some((re) => re.test(file))) return false;
   const words = file.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
   return words.some((word) => RISKY_WORDS.has(word));
 }

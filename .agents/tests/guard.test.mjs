@@ -33,6 +33,7 @@ const DB_URI = `post${"gres"}://adm${"in"}:SuperPass99@db.acme.io:5432/app`;
 describe("agent guard", () => {
   const onMain = repo();
   const onBranch = repo("feat/x");
+  for (const folder of ["src", "dist"]) fs.mkdirSync(path.join(onBranch, folder));
   git(onMain, "worktree", "add", "-qb", "feat/w", path.join(onMain, ".worktrees", "feat-w"));
 
   const ask = (payload, env = ENV) => {
@@ -65,9 +66,14 @@ describe("agent guard", () => {
     "gh api --method=PUT repos/o/r/pulls/4/merge", "gh api repos/o/r/pulls/4/merge -f merge_method=squash", "gh api repos/o/r/pulls/4/merge -fmerge_method=squash",
     "ALLOW_AGENT_MERGE=1 gh pr merge 4",
     "git branch -D old", "git branch --delete --force old", "git worktree remove --force x",
+    "rm -rf .", "rm -rf ./", "rm -rf *", "rm -rf ./*", "rm -rf ..", "rm -rf -- .", "cd src && rm -rf ..", "Remove-Item -Recurse -Force .", "Remove-Item * -Recurse", "rd /s /q .",
+    "rm -rf .worktrees", "rm -rf .worktrees/feat-w", "rm -rf node_modules .worktrees/*",
     "rm -rf ./.git", "Remove-Item -Recurse .git", 'rmdir /s /q "D:\\"', "del /s /q D:\\*", 'Remove-Item -Recurse -Force "C:\\"',
     'Remove-Item -Path="C:\\" -Recurse', 'Remove-Item -LiteralPath:"C:\\" -Recurse',
     "Remove-Item -Recurse -Force $env:USERPROFILE", "rm -rf ~/*", "rm -rf ${HOME}", "rm -rf ${HOME}/*", "del /s /q %USERPROFILE%\\*",
+    "cat .env*", "cat ./*.pem", "grep KEY .env*", "Get-Content .env*", "cp .env* /tmp", "nl .env", "sort .env", "cut -d= -f2 .env", "strings .env", "base64 .env",
+    "git show HEAD:.env", "git cat-file -p HEAD~2:config/.env",
+    'git commit -m @"\nx $(cat .env)\n"@', "git commit -m @'\nx\n'@; git push origin main",
     "cat ./.env", "cat -n .env", "cat -En .env", "bat -n .env", "less -n .env", "more -c .env", "Get-Content -Path:.env",
     'cat ".env.local"', "cat prod.env", "cat .envrc", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_ed25519",
     "cat cert.p12", "cat cert.pfx", "cat store.jks", "cat credentials.json", "cat ~/.npmrc",
@@ -90,6 +96,7 @@ describe("agent guard", () => {
     `echo "post${"gres"}://adm${"in"}:$uperSecret99@db.acme.io:5432/app"`,
   ];
   const ALLOWED_ON_BRANCH = [
+    "git commit -m @'\nfix: don't push\ngit push origin main is blocked\n'@", "git commit -m @'\r\nfix: don't push\r\ngit push origin main\r\n'@", 'git commit -m @"\ndon\'t `git push origin main`\n"@',
     "git status", "git commit -m 'never run git push origin main'", "git commit -mfinal", "git commit -uno", "git commit -m -n",
     'git commit -m "docs: \\`git push origin main\\` and \\$(cat .env)"', "git commit -m \"$(cat <<'E'\nnever `git push origin main`, or \"$(cat .env)\"\nE\n)\"",
     "echo '$(cat .env)'", "cat <<'E'\n$(cat .env)\nE", "cat <<E\n\\$(cat .env)\nE", 'cd "$(git rev-parse --show-toplevel)" && git status', 'echo "$((1 + 2)) $(date)"', 'echo "$(unclosed"',
@@ -116,7 +123,8 @@ describe("agent guard", () => {
     "sed 's/\\.env/x/' README.md", "awk '/\\.env/' README.md",
     "cat .env.example", "cat example.env", "cat src/config.env.ts", "cat certs/public-ca.pem", "cat ~/.ssh/id_rsa.pub",
     "cp .env.example .env", "Copy-Item -Destination .env -Path .env.example",
-    "rm -rf node_modules", "rm -rf ~/tmp/build", "rm -rf dist/*",
+    "rm -rf node_modules", "rm -rf ~/tmp/build", "rm -rf dist/*", "cd dist && rm -rf *", "cd dist && rm -rf ./*", "rm -rf .worktrees/feat-w/node_modules", "rm -rf ../other", "rd /s /q dist",
+    "cat src/*.ts", "cat .env.example*", "git show HEAD:src/a.ts", "git show HEAD:.env.example", "sort names.txt",
     "gh pr create --fill", "gh api repos/o/r/pulls/4/merge", "gh api -X GET repos/o/r/pulls/4/merge",
   ];
   const BLOCKED_ON_MAIN = [
@@ -153,6 +161,22 @@ describe("agent guard", () => {
     assert.equal(findSecret(`a://b:${"@".repeat(200000)}`), null);
     assert.equal(findSecret("a://b:".repeat(40000)), null);
     assert.ok(performance.now() - t0 < 1000, "findSecret must not backtrack quadratically");
+  });
+
+  test("finds a hardcoded secret by its name, in the ways that languages write it", async () => {
+    const { findSecret } = await import("../hooks/lib/secrets.mjs");
+    const value = "q7Zk29LmX4".concat("vB81TnRw5Yc3");
+    for (const line of [
+      `{"apiKey": "${value}"}`, `cfg = {'api_key': '${value}'}`, `const apiKey: string = "${value}"`, `api_key: str = "${value}"`, `apiKey := "${value}"`, `:api_key => "${value}"`,
+      `stripeApiKey: "${value}"`, `DB_PASSWORD="${value}"`, `JWT_SECRET=${value}`, `"clientSecret":"${value}"`, `"aws_secret_access_key": "${value.repeat(2).slice(0, 40)}"`,
+    ]) assert.ok(findSecret(line), line);
+    for (const line of [
+      `passwordHash: "${value}"`, `secretName: "${value}"`, `password: "correct horse battery staple 1"`, 'password: "your-password-goes-here-1"', "password: process.env.DB_PASSWORD_2",
+      "const password = generateRandomPassword2(16)", 'secret: "projects/1/secrets/db.json"', "JWT_SECRET=", 'type="password" name="user-password-field-1"', "password: ${{ secrets.DB_PASSWORD_1 }}",
+    ]) assert.equal(findSecret(line), null, line);
+    const start = performance.now();
+    for (const text of ["secret", "password:", "api_key: string ", "a_".repeat(5)]) findSecret(text.repeat(40000));
+    assert.ok(performance.now() - start < 1000, "stays linear on long lines");
   });
 
   test("a connection string passes only when every host is local or a documentation domain", async () => {
@@ -279,6 +303,9 @@ describe("agent guard", () => {
     assert.equal(agy("view_file", { AbsolutePath: "C:\\p\\node_modules\\a\\index.js" }), "deny");
     assert.equal(agy("view_file", { AbsolutePath: "/p/package-lock.json", StartLine: 1, EndLine: 40 }), "allow", "a line range");
     assert.equal(agy("view_file", { AbsolutePath: path.join(onBranch, "src/build/compiler.ts") }), "allow", "source under build/");
+    assert.equal(agy("grep_search", { SearchPath: "/p/.env", Query: "KEY" }), "deny");
+    assert.equal(agy("grep_search", { SearchPath: "/p", Query: "KEY", Includes: ["*.ts", ".env*"] }), "deny");
+    assert.equal(agy("grep_search", { SearchPath: "/p/src", Query: "\\.env", Includes: ["*.ts"] }), "allow");
     // Claude / Codex tools
     assert.equal(other("MultiEdit", { file_path: "a.js", edits: [{ old_string: "a", new_string: TOKEN }] }), "deny");
     assert.equal(other("NotebookEdit", { notebook_path: "nb.ipynb", new_source: WHSEC }), "deny");
@@ -335,6 +362,19 @@ describe("secret check", () => {
     git(dir, "commit", "-qm", "example");
     git(dir, "mv", ".env.example", ".env");
     assert.equal(scan(dir).status, 1);
+  });
+  test("finds a token in a file that replaces a tracked link", () => {
+    const dir = repo();
+    const stage = (mode, text) => {
+      const blob = run("git", ["hash-object", "-w", "--stdin"], dir, { input: text }).stdout.trim();
+      git(dir, "update-index", "--add", "--cacheinfo", `${mode},${blob},config`);
+    };
+    stage("120000", "README.md");
+    git(dir, "commit", "-qm", "link");
+    stage("100644", `token=${TOKEN}\n`);
+    assert.match(scan(dir).stderr, /config:1: .*GitHub token/);
+    git(dir, "commit", "-qm", "file");
+    assert.equal(scan(dir, "HEAD~1...HEAD").status, 1);
   });
   test("allows removing a token", () => {
     const dir = repo();

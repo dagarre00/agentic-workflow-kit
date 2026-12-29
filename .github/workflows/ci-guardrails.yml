@@ -36,6 +36,14 @@ jobs:
         shell: powershell
         run: .\scripts\init-workflow.ps1
 
+      # Agents may merge once this job passes, so the project's own tests have to run in it. Replace the echo with your test
+      # commands and any setup they need. Until then doctor warns, and a person merges.
+      - name: Test the project
+        if: github.event.repository.name != 'agentic-workflow-kit'
+        shell: bash
+        run: |
+          echo "::warning title=CI doesn't run the project's tests::Not set up yet. Add them to ci-guardrails.yml."
+
       # Projects that use the kit get the checks above. The kit's own tests only matter where the kit is developed.
       - name: Test the kit
         if: github.event.repository.name == 'agentic-workflow-kit'

@@ -8,11 +8,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { checkCommand } from "./lib/commands.mjs";
-import { isSecretGlob } from "./lib/globs.mjs";
 import { readCall, writeDecision } from "./lib/harness.mjs";
-import { findSecret, isSecretFile } from "./lib/secrets.mjs";
+import { isBlockedSecretFile, isGitIgnored, isSecretGlob } from "./lib/secret-files.mjs";
+import { findSecret } from "./lib/secrets.mjs";
 
 const ALWAYS_NOISY = /\/(node_modules|\.venv|venv|\.next|__pycache__)\//;
 const NOISY_IF_IGNORED = /\/(dist|build|target|\.tmp\/logs)\//;
@@ -20,16 +19,6 @@ const NOISY_FILES = new Set([
   "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
   "Cargo.lock", "poetry.lock", "uv.lock", "composer.lock", "Gemfile.lock",
 ]);
-
-function isGitIgnored(file, cwd) {
-  const res = spawnSync("git", ["check-ignore", "-q", "--", file], { cwd, timeout: 2000, windowsHide: true });
-  return res.status === 0;
-}
-
-function isBlockedSecretFile(file, cwd) {
-  const name = path.posix.basename("/" + String(file || "").replace(/\\/g, "/")).toLowerCase();
-  return isSecretFile(file) || (name === ".npmrc" && isGitIgnored(file, cwd));
-}
 
 function checkRead({ paths, bounded, cwd }) {
   for (const file of paths) {

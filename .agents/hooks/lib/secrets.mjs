@@ -1,6 +1,7 @@
 /** Single source of truth for secret detection: used by the agent hook, the Git pre-commit hook, CI and wiki-lint. */
 
-const ALLOW_COMMENT_RE = /(?:\/\/|#|\/\*|<!--|--)\s*secret-guard:\s*allow\b/i;
+/** A reviewed false positive: turns off the check for its line. */
+export const ALLOW_COMMENT_RE = /(?:\/\/|#|\/\*|<!--|--)\s*secret-guard:\s*allow\b/i;
 
 const SECRET_PATTERNS = [
   [/(?<![A-Za-z0-9_])gh[opsur]_[A-Za-z0-9]{20,}/, "GitHub token"],
@@ -20,7 +21,7 @@ const SECRET_PATTERNS = [
   [/(?<![A-Za-z0-9_])gsk_[A-Za-z0-9]{24,}/, "Groq API key"],
   [/(?<![A-Za-z0-9_])xai-[A-Za-z0-9]{24,}/, "xAI API key"],
   [/(?<![A-Za-z0-9_])A(?:KIA|SIA)[0-9A-Z]{16}\b/, "AWS access key ID"],
-  [/(?:aws_secret_access_key|aws_secret_key|secret_access_key)\s*[:=]\s*['"]?[A-Za-z0-9/+=]{40}['"]?(?![A-Za-z0-9/+=])/i, "AWS secret access key"],
+  [/(?:aws_secret_access_key|aws_secret_key|secret_access_key)['"]?\s*[:=]\s*['"]?[A-Za-z0-9/+=]{40}['"]?(?![A-Za-z0-9/+=])/i, "AWS secret access key"],
   [/(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{35}\b/, "Google API key"],
   [/(?<![A-Za-z0-9_])ya29\.[0-9A-Za-z_-]{20,}/, "Google OAuth access token"],
   [/(?<![A-Za-z0-9_])GOCSPX-[A-Za-z0-9_-]{20,}/, "Google OAuth client secret"],
@@ -42,12 +43,23 @@ const INVENTORY_PATTERNS = [
 
 // A password can contain an unescaped @, so the host starts after the last one.
 const CONN_STRING_RE = /\b[a-z][a-z0-9+.-]{0,30}:\/\/([^\s:/@?#<>"'{}]*):([^\s/?#<>"'{}]+)@([^\s/?#@<>"'{}]+)/gi;
-const GENERIC_ASSIGN_RE =
-  /\b(?:[A-Za-z0-9_]*[_-])?(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?secret|webhook[_-]?secret|apiKey|secretKey|accessToken|authToken|clientSecret|privateKey)\b\s*[:=]\s*(?:(['"])([A-Za-z0-9/+_.=-]{16,})\1|([A-Za-z0-9/+_=-]{20,}))(?![A-Za-z0-9/+_=-])/gi;
-const PLACEHOLDER_RE =
-  /(?:your[_-]|replace[_-]?me|change[_-]?me|placeholder|example|sample|redacted|dummy|fake|mock|insert[_-]|enter[_-])|^(?:your|my|replace|change|test[_-]|xxx+|000+|111+|aaa+)/i;
-const PATH_OR_REF_RE =
-  /^(?:\.\.?\/|\/|~\/)|^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$|\.(?:pem|key|crt|cer|pub|p12|pfx|jks|json|ya?ml|toml|ini|env|txt|conf|cfg|js|ts|py|sh)$/i;
+// Matches the end of a name, so `stripeApiKey`, `DB_PASSWORD` and `JWT_SECRET` count, but `passwordHash` and `secretName` don't.
+const SECRET_NAME = "(?:(?:api|secret|private)[_-]?key|(?:access|auth)[_-]?token|secret|password|passwd)";
+// `=`, `:`, `:=` or `=>`, after the closing quote of a JSON key or a type such as `: string`.
+const ASSIGN = "['\"]?\\s*(?::\\s*(?:string|str)\\s*)?(?:=>|:=|[:=])\\s*";
+// A longer run without quotes that ends in ( is a function call.
+const VALUE = "(?:(['\"])([A-Za-z0-9/+_.=-]{16,})\\1|([A-Za-z0-9/+_=-]{20,})(?!\\())(?![A-Za-z0-9/+_=-])";
+const GENERIC_ASSIGN_RE = new RegExp(SECRET_NAME + ASSIGN + VALUE, "gi");
+const PLACEHOLDER_RES = [
+  /your[_-]|replace[_-]?me|change[_-]?me|placeholder|example|sample|redacted|dummy|fake|mock|insert[_-]|enter[_-]/i,
+  /^(?:your|my|replace|change|test[_-]|xxx+|000+|111+|aaa+)/i,
+];
+const PATH_OR_REF_RES = [
+  /^(?:\.\.?\/|\/|~\/)/, // a path
+  /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/, // code, such as process.env.API_KEY
+  /\.(?:pem|key|crt|cer|pub|p12|pfx|jks|json|ya?ml|toml|ini|env|txt|conf|cfg|js|ts|py|sh)$/i, // a file name
+];
+const NOT_A_VALUE_RES = [...PLACEHOLDER_RES, ...PATH_OR_REF_RES];
 
 // Domains set aside for documentation and tests (RFC 2606), so no real server is on one.
 const RESERVED_HOST_RE = /^(?:[\w-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid)\.?$/;
@@ -93,7 +105,7 @@ function hasGenericSecret(line) {
   GENERIC_ASSIGN_RE.lastIndex = 0;
   for (const [, quote, qVal, uVal] of line.matchAll(GENERIC_ASSIGN_RE)) {
     const val = qVal || uVal;
-    if (PLACEHOLDER_RE.test(val) || PATH_OR_REF_RE.test(val) || new Set(val).size < 6) continue;
+    if (NOT_A_VALUE_RES.some((re) => re.test(val)) || new Set(val).size < 6) continue;
     const hasAlphaNum = /[A-Za-z]/.test(val) && /\d/.test(val);
     const hasMixedCase = /[a-z]/.test(val) && /[A-Z]/.test(val);
     if (quote ? hasAlphaNum || /^[a-f0-9]{24,}$/i.test(val) || (hasMixedCase && /[+/=]/.test(val)) : hasAlphaNum) {
