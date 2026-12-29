@@ -10,11 +10,9 @@ These apply in every tool (Antigravity, Claude Code, Codex).
 - **Load only what you need.** Search before you read, and skip `docs/raw/` unless the task is about a source.
 - **Subagents are for big or noisy work**, such as searching many files or independent review. Do the rest yourself.
 
-<!-- Why. Change or delete a reason with its rule.
-`main`: hooks miss unusual commands, and some tools skip them until the folder is trusted. When this rule opened with "open a pull request", agents did so unasked.
-Smallest change: replaces the ponytail-coder skill, which repeated it.
-Never invent, targeted tests: gaps a benchmark found (agentic-workflow-kit#5).
-Load only, subagents: in another benchmark, following every rule cost 128-210% more for no better results. -->
+<!-- Why, so that a rule can go when its reason does.
+`main`: hooks miss unusual commands, and some tools skip them. Opening with "open a pull request" made agents do so unasked.
+Never invent, targeted tests: gaps a benchmark found. Load only, subagents: following every rule at once more than doubled the cost. -->
 
 ## Commands
 - Tests, builds and other noisy commands: `node scripts/run-quiet.mjs <label> -- <command>`

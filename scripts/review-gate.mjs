@@ -5,13 +5,15 @@
  * Usage: node scripts/review-gate.mjs [base]     The base is origin's default branch unless you name one.
  */
 import { spawnSync } from "node:child_process";
-import { ALLOW_COMMENT_RE } from "../.agents/hooks/lib/secrets.mjs";
 
 export const MAX_LINES = 400;
 
 /** Files that nobody writes by hand, so their size says nothing. */
 const GENERATED_RE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lockb?|[^/]+\.(snap|map)|[^/]+\.min\.(js|css)|[^/]+\.generated\.[^/]+)$|(^|\/)(node_modules|vendor|dist|generated|__generated__)\//i;
 const DOC_RE = /^docs\/|\.(md|mdx|txt)$/i;
+
+/** As in secrets.mjs, but not imported: an upgrade can leave a project with an older one. */
+const ALLOW_COMMENT_RE = /(?:\/\/|#|\/\*|<!--|--)\s*secret-guard:\s*allow\b/i;
 
 /** CI, deployment, Git hooks, and the hooks and settings of any agent tool, which all keep them in a dot folder. */
 const RISKY_PATH_RE = /^\.githooks\/|^\.(?!vscode\/|idea\/)[^/]+\/(hooks|settings|config)[./]|^\.github\/(workflows|actions)\/|(^|\/)(\.gitlab-ci\.ya?ml|Jenkinsfile|Dockerfile[^/]*|(docker-)?compose[^/]*\.ya?ml)$|\.(sql|tf|prisma)$/i;

@@ -113,13 +113,15 @@ describe("installer", () => {
   });
   test("removes unedited files and hooks the kit no longer has, and keeps edited ones and the project's wiki", () => {
     // The files of the last kit version that still had the context reminder and eight skills.
-    const old = { reminder: "// old reminder\n", skill: "---\nname: context-hygiene\n---\n", picker: "---\nname: ui-option-picker\n---\n", harvest: "// old harvester\n" };
+    const old = { reminder: "// old reminder\n", skill: "---\nname: context-hygiene\n---\n", picker: "---\nname: ui-option-picker\n---\n", coder: "---\nname: ponytail-coder\n---\n", harvest: "// old harvester\n" };
     const hash = (text) => `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
     const reminder = (prefix) => ({ type: "command", command: `node ${prefix}hooks/context_watchdog.mjs`, timeout: 5 });
     function oldProject() {
       const dir = repo();
       write(dir, ".agents/hooks/context_watchdog.mjs", old.reminder);
       write(dir, ".agents/skills/context-hygiene/SKILL.md", old.skill);
+      write(dir, ".agents/skills/ponytail-coder/SKILL.md", old.coder);
+      write(dir, "AGENTS.md", "# My rules\n");
       write(dir, ".agents/skills/ui-option-picker/SKILL.md", old.picker);
       write(dir, ".agents/skills/ui-option-picker/my-notes.md", "mine\n");
       write(dir, ".agents/skills/my-skill/SKILL.md", "---\nname: my-skill\n---\n");
@@ -129,7 +131,7 @@ describe("installer", () => {
       write(dir, "docs/wiki/log.md", "---\ntype: log\nstatus: active\n---\n");
       write(dir, ".agents/kit-manifest.json", JSON.stringify({ schema: 1, files: {
         ".agents/hooks/context_watchdog.mjs": hash(old.reminder), ".agents/skills/context-hygiene/SKILL.md": hash(old.skill),
-        ".agents/skills/ui-option-picker/SKILL.md": hash(old.picker), "scripts/harvest-debt.mjs": hash(old.harvest),
+        ".agents/skills/ponytail-coder/SKILL.md": hash(old.coder), ".agents/skills/ui-option-picker/SKILL.md": hash(old.picker), "scripts/harvest-debt.mjs": hash(old.harvest),
         "scripts/../README.md": hash("hello\n"),
       } }));
       write(dir, ".agents/hooks.json", JSON.stringify({ "context-pressure-watchdog": { enabled: true, PreInvocation: [reminder("./")] }, mine: { enabled: false } }));
@@ -145,7 +147,7 @@ describe("installer", () => {
     assert.ok(has(dir, "scripts/harvest-debt.mjs"), "a dry run removes nothing");
     const res = install(dir);
     assert.equal(res.status, 0, res.stderr);
-    for (const f of [".agents/hooks/context_watchdog.mjs", ".agents/skills/context-hygiene", "scripts/harvest-debt.mjs"]) assert.ok(!has(dir, f), f);
+    for (const f of [".agents/hooks/context_watchdog.mjs", ".agents/skills/context-hygiene", ".agents/skills/ponytail-coder", "scripts/harvest-debt.mjs"]) assert.ok(!has(dir, f), f);
     for (const f of [".agents/skills/ui-option-picker/SKILL.md", ".agents/skills/ui-option-picker/my-notes.md", ".agents/skills/my-skill/SKILL.md", "scripts/mine.mjs", "docs/wiki/log.md", "README.md"]) assert.ok(has(dir, f), f);
     assert.ok(!has(dir, "docs/wiki/todo.md"), "an upgrade adds no wiki pages");
     assert.deepEqual(Object.keys(json(dir, ".agents/hooks.json")).sort(), ["mine", "workflow-guard"]);
@@ -175,6 +177,19 @@ describe("installer", () => {
     write(unreadable, ".claude/settings.json", '{ // comment\n "x": "context_watchdog.mjs" }');
     assert.equal(install(unreadable).status, 0);
     assert.ok(has(unreadable, ".agents/hooks/context_watchdog.mjs"));
+  });
+  test("the guard and review-gate still work after an upgrade that keeps a project's own, older secrets.mjs", () => {
+    const dir = repo("feat/x");
+    const file = ".agents/hooks/lib/secrets.mjs";
+    const mine = `${git(kit, "show", `9b3e24a:${file}`)}\n// our own token pattern\n`;
+    write(dir, file, mine);
+    assert.match(install(dir).stdout, /Left alone[\s\S]*lib\/secrets\.mjs/);
+    assert.equal(fs.readFileSync(path.join(dir, file), "utf8"), mine);
+    const ask = (command) => run(process.execPath, [path.join(dir, ".agents/hooks/pre_tool_use.mjs")], dir, { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: dir }) }).stdout;
+    assert.match(ask("git push origin main"), /"deny"/);
+    assert.match(ask("rg KEY -g .env"), /"deny"/);
+    const gate = run(process.execPath, [path.join(dir, "scripts/review-gate.mjs"), "main"], dir);
+    assert.equal(gate.status, 0, gate.stderr);
   });
   test("keeps a removed script that the project's code still runs, and lists docs that mention removed files", () => {
     const old = {

@@ -2,7 +2,10 @@
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { SECRET_NAMES_HINT, findSecret, isEnvTemplate, isSecretFile, isSecretGlob } from "./secrets.mjs";
+// An upgrade keeps a project's own version of secrets.mjs, so import only what older versions export too.
+import { findSecret, isEnvTemplate, isSecretFile } from "./secrets.mjs";
+
+const SECRET_NAMES_HINT = "Use the names in .env.example, or in docs/wiki/deployment/inventory.md if the project has one.";
 
 const PREFIX_WORDS = new Set(["sudo", "command", "exec", "nohup", "time", "if", "then", "else", "elif", "while", "do", "!", "{"]);
 const FILE_READERS = new Set(["cat", "type", "get-content", "gc", "less", "more", "head", "tail", "bat"]);
@@ -58,7 +61,8 @@ function substitutionAt(text, i) {
 export function parse(source) {
   const commands = [];
   // A here-document's body is data, not commands. Unless its delimiter is quoted, the shell still runs substitutions in it.
-  const text = source.replace(/(?<!<)<<(?!<)-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n((?:[\s\S]*?\n)??)[ \t]*\2(?=\r?\n|$)/g, (_, quoted, delimiter, rest, body) => {
+  const text = source.replace(/(?<!<)<<(?!<)-?[ \t]*(?:(['"])([\w-]+)\1|(\\?)([\w-]+))([^\n]*)\n((?:[\s\S]*?\n)??)[ \t]*\2\4(?=\r?\n|$)/g, (_, quote, _1, escape, _2, rest, body) => {
+    const quoted = quote || escape;
     for (let i = 0; !quoted && i < body.length; i++) {
       const found = body[i] === "\\" ? { end: i + 1 } : substitutionAt(body, i);
       if (found?.inner) commands.push({ inner: found.inner });
@@ -196,6 +200,11 @@ function isBlockedSecretFile(file, dir) {
     return spawnSync("git", ["check-ignore", "-q", "--", file], { cwd: dir, timeout: 2000, windowsHide: true }).status === 0;
   }
   return false;
+}
+
+/** True for a search filter that selects secret files, such as `.env*` or `*.pem`. One that starts with ! leaves them out. */
+function isSecretGlob(glob) {
+  return !glob.startsWith("!") && glob.split(/[,{}]+/).some((part) => isSecretFile(part.replace(/[*?]+$/, "").replace(/[*?]+/g, "x")));
 }
 
 const programName = (word) => word.replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();
@@ -340,7 +349,7 @@ function checkGit(words, state) {
   const onProtected = () => protectedSet.has(branch());
   const overwrites = (name) =>
     protectedSet.has(name) && git(["show-ref", "--verify", `refs/heads/${name}`], dir) !== null
-      ? `Git guard: this would move or overwrite '${name}'. To update it, use \`git fetch origin ${name}:${name}\`.`
+      ? `Git guard: this would move or overwrite '${name}'. To update it, use \`git fetch origin ${name}:${name}\`, or \`git pull --ff-only\` while on it.`
       : null;
 
   switch (sub) {
@@ -663,7 +672,8 @@ function checkEntry({ words, redirects }, state) {
     const pos = getPositionals(args, SEARCHER_VAL_OPTS, "gtTABCmjef");
     files = hasExpr ? pos : pos.slice(1);
     const globs = args.map((a, i) => /^(?:-g|--glob=|--iglob=|--include=)(.+)$/.exec(a)?.[1] ?? (/^(?:-g|--i?glob|--include)$/.test(args[i - 1]) ? a : ""));
-    if (globs.some(isSecretGlob)) return `Secret guard: refusing to search a secret file. ${SECRET_NAMES_HINT}`;
+    // With --files, rg lists names and never opens a file.
+    if (!args.includes("--files") && globs.some(isSecretGlob)) return `Secret guard: refusing to search a secret file. ${SECRET_NAMES_HINT}`;
   } else if (program === "sed") {
     const hasExpr = hasFlag(args, "e", ["--expression"], "ef", SED_VAL_OPTS) || hasFlag(args, "f", ["--file"], "ef", SED_VAL_OPTS);
     const pos = getPositionals(args, SED_VAL_OPTS, "ef");

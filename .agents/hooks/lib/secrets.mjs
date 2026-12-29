@@ -1,8 +1,6 @@
 /** Single source of truth for secret detection: used by the agent hook, the Git pre-commit hook, CI and wiki-lint. */
 
-export const SECRET_NAMES_HINT = "Use the names in .env.example, or in docs/wiki/deployment/inventory.md if the project has one.";
-
-export const ALLOW_COMMENT_RE = /(?:\/\/|#|\/\*|<!--|--)\s*secret-guard:\s*allow\b/i;
+const ALLOW_COMMENT_RE = /(?:\/\/|#|\/\*|<!--|--)\s*secret-guard:\s*allow\b/i;
 
 const SECRET_PATTERNS = [
   [/(?<![A-Za-z0-9_])gh[opsur]_[A-Za-z0-9]{20,}/, "GitHub token"],
@@ -145,11 +143,6 @@ export function findSecret(text, filePath = "") {
 
 export function isEnvFile(filePath) {
   return toPosix(filePath).split("/").filter(Boolean).some(isEnvSegment);
-}
-
-/** True for a search filter that selects secret files, such as `.env*` or `*.pem`, but not one that leaves them out. */
-export function isSecretGlob(glob) {
-  return String(glob || "").split(/[,{}]+/).some((part) => !part.startsWith("!") && isSecretFile(part.replace(/[*?]+/g, "")));
 }
 
 export function isSecretFile(filePath) {
